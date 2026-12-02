@@ -58,6 +58,41 @@ end
 # ExponentialFamily extension uses them for its Gaussian types too
 scalar_points(rule::GaussHermite, m, s) = ExpectationPointSet(m .+ s .* rule.nodes, rule.weights)
 
+# Score-function gradient `∇_{(μ, σ)} E_q[f]` for `Normal` and `LogNormal` using the standard
+# Gauss–Hermite nodes directly (avoiding `(x - μ) / σ` roundoff and point-set allocation) with
+# the zero-expectation control variate `f(μ)` (or `f(exp(μ))`).
+function BayesBase.expectation(rule::GaussHermite, product::ExpectationScoreProduct{F, <:Normal}, q::Normal) where {F}
+    μ, σ = params(q)
+    params(product.q) == (μ, σ) || return expectation(prepare_expectation(rule, q), product)
+    return scalar_expectation_gradient(rule, product.f, μ, σ)
+end
+
+function BayesBase.expectation(rule::GaussHermite, product::ExpectationScoreProduct{F, <:LogNormal}, q::LogNormal) where {F}
+    μ, σ = params(q)
+    params(product.q) == (μ, σ) || return expectation(prepare_expectation(rule, q), product)
+    return scalar_expectation_gradient(rule, u -> product.f(exp(u)), μ, σ)
+end
+
+function scalar_expectation_gradient(rule::GaussHermite, f::F, μ, σ) where {F}
+    nodes, weights = rule.nodes, rule.weights
+    f0_raw = f(μ + σ * 0.0)
+    f0 = isfinite(f0_raw) ? f0_raw : zero(f0_raw)
+    @inbounds begin
+        z1 = nodes[1]
+        wdf1 = weights[1] * (f(μ + σ * z1) - f0)
+        s_μ = wdf1 * z1
+        s_σ = wdf1 * (z1 * z1 - 1.0)
+        for i in 2:length(weights)
+            z = nodes[i]
+            wdf = weights[i] * (f(μ + σ * z) - f0)
+            s_μ += wdf * z
+            s_σ += wdf * (z * z - 1.0)
+        end
+    end
+    inv_σ = inv(σ)
+    return SVector(s_μ * inv_σ, s_σ * inv_σ)
+end
+
 function tensor_points(rule::GaussHermite, m::AbstractVector, Σ::AbstractMatrix)
     d = length(m)
     if Float64(length(rule.nodes))^d > rule.maxpoints

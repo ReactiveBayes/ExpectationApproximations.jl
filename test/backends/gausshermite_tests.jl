@@ -72,3 +72,45 @@ end
     # a smaller cap
     @test length(P.prepare_expectation(EA.GaussHermite(16; maxpoints = 100), MvNormal(zeros(2), I(2))).points) == 100
 end
+
+@testitem "GaussHermite: expectation_gradient with control variate and direct standard nodes" tags = [:backends, :alloc] setup = [EAHelpers] begin
+    using Distributions, ForwardDiff, StaticArrays
+    gh = EA.GaussHermite(16)
+    q = Normal(0.5, 1.5)
+    # Exact ∂/∂(μ, σ) E_{N(μ, σ)}[sin(x)] = (cos(μ) e^{-σ²/2}, -σ sin(μ) e^{-σ²/2})
+    exact = SVector(cos(0.5) * exp(-1.5^2 / 2), -1.5 * sin(0.5) * exp(-1.5^2 / 2))
+    @test P.expectation_gradient(gh, sin, q) ≈ exact rtol = 1.0e-12
+    @test P.expectation_gradient(EA.EADefault(16), sin, q) ≈ exact rtol = 1.0e-12
+    @test P.expectation_gradient(gh, sin, q) isa SVector{2}
+
+    # Control variate cancels large constant shifts (without it, 1e8 + sin(x) loses ~8 digits)
+    @test P.expectation_gradient(gh, x -> 1.0e8 + sin(x), q) ≈ exact rtol = 1.0e-7
+    @test P.expectation_gradient(gh, x -> 1.0e12, q) == SVector(0.0, 0.0)
+
+    # Direct standard nodes avoid (x - μ) / σ cancellation when |μ| >> σ
+    q_far = Normal(1.0e8, 1.0e-3)
+    # E[x] = μ => ∂μ = 1, ∂σ = 0; E[(x - 1e8)^2] = (μ - 1e8)^2 + σ^2 => ∂μ = 0, ∂σ = 2σ
+    @test P.expectation_gradient(EA.GaussHermite(3), identity, q_far) ≈ SVector(1.0, 0.0) atol = 1.0e-6 rtol = 1.0e-5
+    @test P.expectation_gradient(EA.GaussHermite(3), x -> (x - 1.0e8)^2, q_far) ≈ SVector(0.0, 2.0e-3) atol = 1.0e-12 rtol = 1.0e-5
+
+    # Singular f at μ falls back to zero control variate cleanly (even n avoids x = 0)
+    @test isfinite(P.expectation_gradient(EA.GaussHermite(16), x -> log(abs(x)), Normal(0.0, 1.0))[2])
+
+    # LogNormal: E[x] = exp(μ + σ²/2) => ∂μ = E[x], ∂σ = σ E[x]
+    qln = LogNormal(0.3, 0.5)
+    ex_ln = exp(0.3 + 0.5^2 / 2)
+    @test P.expectation_gradient(EA.GaussHermite(32), identity, qln) ≈ SVector(ex_ln, 0.5 * ex_ln) rtol = 1.0e-12
+
+    # Different distribution inside ExpectationScoreProduct still falls back to general score product
+    p_other = P.ExpectationScoreProduct(sin, Normal(0.0, 1.0))
+    @test P.expectation(gh, p_other, q) ≈ P.expectation(P.prepare_expectation(gh, q), p_other) rtol = 1.0e-14
+
+    # Dual numbers propagate through integrand and distribution parameters
+    @test ForwardDiff.derivative(a -> P.expectation_gradient(gh, x -> a * x^2, q)[2], 2.0) ≈ 2 * 1.5 rtol = 1.0e-12
+    @test ForwardDiff.derivative(μ -> P.expectation_gradient(gh, x -> x^2 / 2, Normal(μ, 1.5))[1], 0.5) ≈ 1.0 rtol = 1.0e-12
+
+    # Zero allocations for Normal, LogNormal, and EADefault
+    @test allocations(P.expectation_gradient, gh, sin, q) == 0
+    @test allocations(P.expectation_gradient, EA.EADefault(16), sin, q) == 0
+    @test allocations(P.expectation_gradient, gh, identity, qln) == 0
+end

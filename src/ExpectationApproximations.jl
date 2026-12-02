@@ -12,7 +12,7 @@ Nothing is exported. The names are public and used qualified, such as
 """
 module ExpectationApproximations
 
-using BayesBase: BayesBase, ExpectationPointSet, ExpectationProductPointSet, FactorizedJoint, PointMass, ExpectationFirstOf, ExpectationExact, ExpectationStochastic, UnsupportedExpectationError,
+using BayesBase: BayesBase, ExpectationPointSet, ExpectationProductPointSet, ExpectationScoreProduct, FactorizedJoint, PointMass, ExpectationFirstOf, ExpectationExact, ExpectationStochastic, UnsupportedExpectationError,
     ProductOf, LinearizedProductOf, getleft, getright, expectation, prepare_expectation, which_expectation_backend,
     ContinuousUnivariateLogPdf, ContinuousMultivariateLogPdf, mirrorlog
 using Compat: @compat
