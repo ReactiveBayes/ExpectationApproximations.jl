@@ -16,7 +16,11 @@ SUITE["rules"]["gausslaguerre(32, 1.5)"] = @benchmarkable EA.gausslaguerre(32, 1
 const normal = Normal(0.5, 1.5)
 const mvnormal = MvNormal([1.0, -1.0], [2.0 0.5; 0.5 1.0])
 const mixture = BayesBase.FactorizedJoint((Categorical([0.4, 0.6]), MvNormal([-2.0, 2.0], [0.1 0.0; 0.0 0.1]), MvNormal([0.5, -0.5], [0.05 0.0; 0.0 0.05])))
+const gh16 = EA.GaussHermite(16)
+const ul8 = EA.UnconstrainedLegendre()
+const default16 = EA.EADefault(16)
 SUITE["prepare"]["GaussHermite(16), Normal"] = @benchmarkable BayesBase.prepare_expectation(EA.GaussHermite(16), $normal)
+SUITE["prepare"]["UnconstrainedLegendre(), Normal"] = @benchmarkable BayesBase.prepare_expectation($ul8, $normal)
 SUITE["prepare"]["GaussHermite(5), MvNormal(2)"] = @benchmarkable BayesBase.prepare_expectation(EA.GaussHermite(5), $mvnormal)
 SUITE["prepare"]["EADefault(5), mixture product"] = @benchmarkable BayesBase.prepare_expectation(EA.EADefault(5), $mixture)
 
@@ -27,6 +31,9 @@ const product = BayesBase.prepare_expectation(EA.EADefault(5), mixture)
 loglik(y, (z, m, s)) = (s[z] - log(2π) - exp(s[z]) * (y - m[z])^2) / 2
 SUITE["expectation"]["GaussHermite(16), sin"] = @benchmarkable BayesBase.expectation($scalar, sin)
 SUITE["expectation"]["EADefault(16), sin"] = @benchmarkable BayesBase.expectation($routed, sin)
+SUITE["expectation"]["GaussHermite(16), sin (direct)"] = @benchmarkable BayesBase.expectation($gh16, sin, $normal)
+SUITE["expectation"]["EADefault(16), sin (direct)"] = @benchmarkable BayesBase.expectation($default16, sin, $normal)
+SUITE["expectation"]["UnconstrainedLegendre(), sin (direct)"] = @benchmarkable BayesBase.expectation($ul8, sin, $normal)
 SUITE["expectation"]["mixture message"] = @benchmarkable BayesBase.expectation($product, inputs -> loglik(1.0, inputs))
 
 # Projections
