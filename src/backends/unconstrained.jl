@@ -86,6 +86,12 @@ function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Beta)
     return ExpectationPointSet([logistic(clamp(u, lower, upper)) for u in us], weights)
 end
 
+# A Normal has mode `m`, symmetric drop boundaries `m ± s * √(2 * drop)`, and full real support.
+# Working in standard coordinates `z = (x - m) / s` avoids root-finding, halves the `exp` calls,
+# and lets dual numbers pass through both `m` and `s`.
+BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Normal) = normal_points(rule, mean(q), std(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Normal) where {F} = normal_expectation(rule, f, mean(q), std(q))
+
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::ContinuousUnivariateDistribution)
     D = something(domain(q), RealLine())
     ℓ = u -> logpdf(q, forward(D, u)) + logjacobian(D, u)
@@ -100,6 +106,127 @@ start_point(q) = quantile(q, 0.5)
 
 const PANEL_DROPS = (1.0, 3.0, 7.0, 13.0, 21.0, 31.0, 43.0)
 const PANEL_DISTANCES = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
+const NORMAL_DROP_Z = map(d -> sqrt(2 * d), PANEL_DROPS)
+
+@inline function next_normal_boundary(inv_s::Float64, i::Int, j::Int)
+    zmax = last(NORMAL_DROP_Z)
+    zd = @inbounds NORMAL_DROP_Z[i]
+    zu = j <= length(PANEL_DISTANCES) ? (@inbounds PANEL_DISTANCES[j] * inv_s) : Inf
+    if zu >= zmax
+        zu = Inf
+    end
+    if zd <= zu
+        b = zd
+        i += 1
+        if zu == b
+            j += 1
+        end
+    else
+        b = zu
+        j += 1
+    end
+    return b, i, j
+end
+
+function check_normal_params(m, s)
+    mv = Float64(ForwardDiff.value(m))
+    sv = Float64(ForwardDiff.value(s))
+    (isfinite(mv) && isfinite(sv) && sv > 0) ||
+        throw(ArgumentError("the log-density is not finite for Normal($mv, $sv)"))
+    return inv(sv)
+end
+
+function normal_points(rule::UnconstrainedLegendre, m, s)
+    inv_s = check_normal_params(m, s)
+    n = length(rule.nodes)
+    # Pass 1: count non-empty positive panels on [0, √86]
+    npanels = 0
+    a = 0.0
+    i, j = 1, 1
+    while i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+        if b > a
+            npanels += 1
+            a = b
+        end
+    end
+    half_total = npanels * n
+    total = 2 * half_total
+    T = typeof(m + s * 1.0)
+    points = Vector{T}(undef, total)
+    weights = Vector{Float64}(undef, total)
+    nodes, gl_weights = rule.nodes, rule.weights
+    # Pass 2: fill symmetric negative and positive panels in ascending order
+    half_sum = 0.0
+    panel = 0
+    a = 0.0
+    i, j = 1, 1
+    while i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+        if b > a
+            half = (b - a) / 2
+            middle = (b + a) / 2
+            pos_base = half_total + panel * n
+            neg_base = half_total - panel * n
+            @inbounds for k in 1:n
+                z = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(-0.5 * z * z)
+                half_sum += wt
+                points[pos_base + k] = m + s * z
+                weights[pos_base + k] = wt
+                points[neg_base - k + 1] = m - s * z
+                weights[neg_base - k + 1] = wt
+            end
+            panel += 1
+            a = b
+        end
+    end
+    inv_sum = inv(2 * half_sum)
+    @inbounds for k in 1:total
+        weights[k] *= inv_sum
+    end
+    return ExpectationPointSet(points, weights)
+end
+
+function normal_expectation(rule::UnconstrainedLegendre, f::F, m, s) where {F}
+    inv_s = check_normal_params(m, s)
+    nodes, gl_weights = rule.nodes, rule.weights
+    n = length(nodes)
+    a = 0.0
+    i, j = 1, 1
+    b, i, j = next_normal_boundary(inv_s, i, j)
+    while b <= a && i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+    end
+    half = (b - a) / 2
+    middle = (b + a) / 2
+    z1 = @inbounds middle + half * nodes[1]
+    wt1 = @inbounds gl_weights[1] * half * exp(-0.5 * z1 * z1)
+    num = wt1 * (f(m - s * z1) + f(m + s * z1))
+    half_sum = wt1
+    @inbounds for k in 2:n
+        z = middle + half * nodes[k]
+        wt = gl_weights[k] * half * exp(-0.5 * z * z)
+        half_sum += wt
+        num += wt * (f(m - s * z) + f(m + s * z))
+    end
+    a = b
+    while i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+        if b > a
+            half = (b - a) / 2
+            middle = (b + a) / 2
+            @inbounds for k in 1:n
+                z = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(-0.5 * z * z)
+                half_sum += wt
+                num += wt * (f(m - s * z) + f(m + s * z))
+            end
+            a = b
+        end
+    end
+    return num / (2 * half_sum)
+end
 
 # The points in `u` and their normalised weights, for the log-density `ℓ` with mode `m`
 function panel_rule(rule::UnconstrainedLegendre, ℓ::L, m::Real) where {L}

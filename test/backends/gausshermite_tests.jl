@@ -41,13 +41,22 @@ end
     derivative(p, θ) = ForwardDiff.derivative(t -> P.expectation(p, x -> (t * x)^2), θ)
     @test derivative(prep, 0.5) ≈ 2 * 0.5 * 5.0
     @test allocations(derivative, prep, 0.5) == 0
-    # the points are typed from the parameters: d/dμ E_{N(μ, 1)}[x²] = 2μ
+    # the points are typed from the parameters: d/dμ E_{N(μ, 1)}[x²] = 2μ, d/dσ E_{N(0.7, σ)}[x²] = 2σ
     @test ForwardDiff.derivative(μ -> P.expectation(EA.GaussHermite(8), abs2, Normal(μ, 1.0)), 0.7) ≈ 1.4
+    @test ForwardDiff.derivative(σ -> P.expectation(EA.GaussHermite(8), abs2, Normal(0.7, σ)), 1.5) ≈ 3.0
+    @test ForwardDiff.derivative(μ -> P.expectation(P.prepare_expectation(EA.GaussHermite(8), Normal(μ, 1.0)), abs2), 0.7) ≈ 1.4
 end
 
-@testitem "GaussHermite: prepared expectations do not allocate" tags = [:backends, :alloc] setup = [EAHelpers] begin
+@testitem "GaussHermite: prepared and scalar direct expectations do not allocate" tags = [:backends, :alloc] setup = [EAHelpers] begin
     using Distributions
-    @test allocations(P.expectation, P.prepare_expectation(EA.GaussHermite(16), Normal(0.5, 2.0)), sin) == 0
+    rule = EA.GaussHermite(16)
+    @test allocations(P.expectation, P.prepare_expectation(rule, Normal(0.5, 2.0)), sin) == 0
+    @test allocations(P.expectation, rule, sin, Normal(0.5, 2.0)) == 0
+    @test allocations(P.expectation, EA.EADefault(), sin, Normal(0.5, 2.0)) == 0
+    @test allocations(P.expectation, rule, identity, LogNormal(0.3, 0.5)) == 0
+    @test allocations(P.expectation, rule, identity, LogitNormal(0.4, 0.8)) == 0
+    @test P.expectation(rule, sin, Normal(0.5, 2.0)) ≈ P.expectation(P.prepare_expectation(rule, Normal(0.5, 2.0)), sin) rtol = 1.0e-14
+    @test P.expectation(rule, x -> [x, x^2], Normal(0.5, 2.0)) ≈ [0.5, 4.25] rtol = 1.0e-14
     @test allocations(P.expectation, P.prepare_expectation(EA.GaussHermite(5), MvNormal([1.0, 2.0], [1.0 0.0; 0.0 2.0])), sum) == 0
     @test @inferred(P.prepare_expectation(EA.GaussHermite(4), Normal(0.0, 1.0))) isa P.ExpectationPointSet
 end
