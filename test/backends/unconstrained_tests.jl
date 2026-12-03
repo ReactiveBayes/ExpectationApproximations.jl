@@ -81,6 +81,37 @@ end
     @test allocations(P.expectation, prepared, log) == 0
 end
 
+@testitem "UnconstrainedLegendre: Normal analytic fast path" tags = [:backends, :alloc] setup = [EAHelpers] begin
+    using Distributions, ForwardDiff, StatsFuns
+    rule = EA.UnconstrainedLegendre()
+    for (m, s) in ((-3.5, 0.05), (0.2, 1.0), (0.0, 100.0), (0.0, 1.0e-4))
+        q = Normal(m, s)
+        prepared = P.prepare_expectation(rule, q)
+        @test issorted(prepared.points)
+        @test sum(prepared.weights) ≈ 1
+        @test length(prepared.points) <= 26 * length(rule)
+        @test P.expectation(prepared, identity) ≈ m atol = 1.0e-12
+        @test P.expectation(prepared, x -> (x - m)^2) ≈ s^2 rtol = 1.0e-12
+        @test P.expectation(prepared, x -> (x - m)^4) ≈ 3 * s^4 rtol = 1.0e-12
+        # direct zero-allocation expectation matches prepared point set
+        @test P.expectation(rule, x -> -log1pexp(-x), q) ≈ P.expectation(prepared, x -> -log1pexp(-x)) rtol = 1.0e-14
+        @test P.expectation(rule, x -> [x, x^2], q) ≈ [m, m^2 + s^2] rtol = 1.0e-12
+    end
+    # broad Gaussian with sharp logistic transition: exact E[σ(x)] under N(0, 100) is 0.5 by symmetry
+    # and E[σ(x)^2] = E[σ(x) (1 - σ(-x))] matches fine reference
+    @test P.expectation(rule, logistic, Normal(0.0, 100.0)) ≈ 0.5 atol = 1.0e-14
+    @test P.expectation(rule, x -> -log1pexp(-x), Normal(0.0, 100.0)) ≈ P.expectation(EA.UnconstrainedLegendre(16), x -> -log1pexp(-x), Normal(0.0, 100.0)) rtol = 1.0e-10
+    # dual numbers pass through both mean and standard deviation
+    @test ForwardDiff.derivative(μ -> P.expectation(rule, abs2, Normal(μ, 1.5)), 0.7) ≈ 1.4 rtol = 1.0e-12
+    @test ForwardDiff.derivative(σ -> P.expectation(rule, abs2, Normal(0.7, σ)), 1.5) ≈ 3.0 rtol = 1.0e-12
+    @test ForwardDiff.derivative(μ -> P.expectation(P.prepare_expectation(rule, Normal(μ, 1.5)), abs2), 0.7) ≈ 1.4 rtol = 1.0e-12
+    @test ForwardDiff.derivative(σ -> P.expectation(P.prepare_expectation(rule, Normal(0.7, σ)), abs2), 1.5) ≈ 3.0 rtol = 1.0e-12
+    # direct expectation on Normal does not allocate
+    @test allocations(P.expectation, rule, sin, Normal(0.2, 1.0)) == 0
+    @test_throws ArgumentError P.prepare_expectation(rule, Normal(0.0, 0.0))
+    @test_throws ArgumentError P.expectation(rule, sin, Normal(0.0, 0.0))
+end
+
 @testitem "conformance: UnconstrainedLegendre" tags = [:backends, :conformance] begin
     using Distributions
     const EA = ExpectationApproximations

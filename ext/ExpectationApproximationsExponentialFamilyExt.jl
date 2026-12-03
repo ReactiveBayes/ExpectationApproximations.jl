@@ -12,6 +12,10 @@ const UnivariateGaussian = Union{NormalMeanVariance, NormalMeanPrecision, Normal
 
 BayesBase.supports_expectation(::GaussHermite, ::Type, ::Type{<:UnivariateGaussian}) = true
 BayesBase.prepare_expectation(rule::GaussHermite, q::UnivariateGaussian) = EA.scalar_points(rule, mean(q), std(q))
+BayesBase.expectation(rule::GaussHermite, f::F, q::UnivariateGaussian) where {F} = EA.scalar_expectation(rule, f, mean(q), std(q))
+
+BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::UnivariateGaussian) = EA.normal_points(rule, mean(q), std(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::UnivariateGaussian) where {F} = EA.normal_expectation(rule, f, mean(q), std(q))
 
 BayesBase.supports_expectation(::Unscented, ::Type, ::Type{<:UnivariateGaussian}) = true
 BayesBase.prepare_expectation(rule::Unscented, q::UnivariateGaussian) = EA.unscented_points(rule, mean(q), std(q))
