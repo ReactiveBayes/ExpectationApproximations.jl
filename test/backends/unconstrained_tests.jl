@@ -112,6 +112,28 @@ end
     @test_throws ArgumentError P.expectation(rule, sin, Normal(0.0, 0.0))
 end
 
+@testitem "UnconstrainedLegendre: Gamma analytic fast path" tags = [:backends, :alloc] setup = [EAHelpers] begin
+    using Distributions, ForwardDiff, SpecialFunctions
+    rule = EA.UnconstrainedLegendre()
+    for (a, θ) in ((0.05, 1.0), (0.3, 2.0), (1.0, 0.5), (25.0, 4.0e-6), (1.0e4, 2.0), (1.0e8, 1.0e-3))
+        q = Gamma(a, θ)
+        prepared = P.prepare_expectation(rule, q)
+        @test issorted(prepared.points)
+        @test sum(prepared.weights) ≈ 1
+        @test length(prepared.points) <= 26 * length(rule)
+        @test P.expectation(rule, log, q) == P.expectation(prepared, log)
+        @test P.expectation(rule, log, q) ≈ digamma(a) + log(θ) atol = 1.0e-10 rtol = 1.0e-12
+        @test allocations(P.expectation, rule, log, q) == 0
+    end
+    for q in (Exponential(3.0), Chisq(5.0), Erlang(3, 2.0))
+        @test P.expectation(rule, log, q) == P.expectation(P.prepare_expectation(rule, q), log)
+        @test allocations(P.expectation, rule, log, q) == 0
+    end
+    @test ForwardDiff.derivative(θ -> P.expectation(rule, log, Gamma(2.0, θ)), 2.0) ≈ 0.5 rtol = 1.0e-12
+    @test ForwardDiff.derivative(θ -> P.expectation(P.prepare_expectation(rule, Gamma(2.0, θ)), log), 2.0) ≈ 0.5 rtol = 1.0e-12
+    @test_throws ArgumentError ForwardDiff.derivative(a -> P.expectation(rule, log, Gamma(a, 1.0)), 2.0)
+end
+
 @testitem "conformance: UnconstrainedLegendre" tags = [:backends, :conformance] begin
     using Distributions
     const EA = ExpectationApproximations

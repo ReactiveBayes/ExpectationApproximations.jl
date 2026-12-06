@@ -61,22 +61,266 @@ const UnconstrainedFamily = Union{Gamma, Exponential, Chisq, Erlang, InverseGamm
 
 BayesBase.supports_expectation(::UnconstrainedLegendre, ::Type, ::Type{<:UnconstrainedFamily}) = true
 
-# A Gamma through the rule of its standard form, `v = log(x / θ)`, so that a dual scale passes
-# through the points
+# A Gamma through the rule of its standard form, `v = log(x / θ)`, with analytic drop boundaries
+# in `t = v - log(a)` (avoiding `panel_rule`'s 14 bisections) and zero-allocation direct expectation.
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Gamma)
     a, θ = params(q)
     return gamma_points(rule, shapevalue(a), θ)
 end
+function BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Gamma) where {F}
+    a, θ = params(q)
+    return gamma_expectation(rule, f, shapevalue(a), θ)
+end
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Exponential) = gamma_points(rule, 1.0, scale(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Exponential) where {F} = gamma_expectation(rule, f, 1.0, scale(q))
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Chisq) = gamma_points(rule, shapevalue(q.ν / 2), 2.0)
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Chisq) where {F} = gamma_expectation(rule, f, shapevalue(q.ν / 2), 2.0)
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Erlang) = gamma_points(rule, Float64(shape(q)), scale(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Erlang) where {F} = gamma_expectation(rule, f, Float64(shape(q)), scale(q))
+
+# Positive roots of `exp(t) - 1 - t = y` (right) and `exp(-r) - 1 + r = y` (left), by Halley's method
+@inline function gamma_drop_right(y::Float64)
+    t = y < 1.0 ? sqrt(2.0 * y) : log1p(y + log1p(y))
+    for _ in 1:8
+        fp = expm1(t)
+        f = fp - t - y
+        step = f / (fp - 0.5 * (fp + 1.0) * f / fp)
+        t -= step
+        abs(step) <= 1.0e-14 * (1.0 + t) && break
+    end
+    return t
+end
+
+@inline function gamma_drop_left(y::Float64)
+    y >= 40.0 && return y + 1.0
+    r = y < 1.0 ? sqrt(2.0 * y) : y + 1.0 - exp(-(y + 1.0))
+    for _ in 1:8
+        emr = exp(-r)
+        fp = -expm1(-r)
+        f = r - fp - y
+        step = f / (fp - 0.5 * emr * f / fp)
+        r -= step
+        abs(step) <= 1.0e-14 * (1.0 + r) && break
+    end
+    return r
+end
+
+@inline function next_gamma_boundary(drops::NTuple{7, Float64}, i::Int, j::Int)
+    rmax = @inbounds drops[7]
+    rd = @inbounds drops[i]
+    ru = j <= length(PANEL_DISTANCES) ? (@inbounds PANEL_DISTANCES[j]) : Inf
+    if ru >= rmax
+        ru = Inf
+    end
+    if rd <= ru
+        b = rd
+        i += 1
+        if ru == b
+            j += 1
+        end
+    else
+        b = ru
+        j += 1
+    end
+    return b, i, j
+end
+
+@inline function prev_gamma_boundary(drops::NTuple{7, Float64}, i::Int, j::Int)
+    rd = i >= 1 ? (@inbounds drops[i]) : 0.0
+    ru = j >= 1 ? (@inbounds PANEL_DISTANCES[j]) : 0.0
+    if rd >= ru
+        b = rd
+        i -= 1
+        if ru == b
+            j -= 1
+        end
+    else
+        b = ru
+        j -= 1
+    end
+    return b, i, j
+end
+
+@inline function init_gamma_left_j(rmax::Float64)
+    j = length(PANEL_DISTANCES)
+    while j >= 1 && (@inbounds PANEL_DISTANCES[j]) >= rmax
+        j -= 1
+    end
+    return j
+end
+
+@inline function gamma_panel_count(drops::NTuple{7, Float64})
+    npanels = 0
+    a = 0.0
+    i, j = 1, 1
+    while i <= 7
+        b, i, j = next_gamma_boundary(drops, i, j)
+        if b > a
+            npanels += 1
+            a = b
+        end
+    end
+    return npanels
+end
+
+@inline function gamma_unnorm_weight_sum(rule::UnconstrainedLegendre, a::Float64, left_drops::NTuple{7, Float64}, right_drops::NTuple{7, Float64})
+    nodes, gl_weights = rule.nodes, rule.weights
+    n = length(nodes)
+    wsum = 0.0
+    # Left panels in ascending order: `t ∈ [-hi, -lo] ⊂ [-left_drops[7], 0]`
+    hi = @inbounds left_drops[7]
+    i, j = 6, init_gamma_left_j(hi)
+    while hi > 0.0
+        lo, i, j = prev_gamma_boundary(left_drops, i, j)
+        if hi > lo
+            half = (hi - lo) / 2
+            middle = -(hi + lo) / 2
+            @inbounds for k in 1:n
+                t = middle + half * nodes[k]
+                wsum += gl_weights[k] * half * exp(a * (t - expm1(t)))
+            end
+            hi = lo
+        end
+    end
+    # Right panels in ascending order: `t ∈ [lo, hi] ⊂ [0, right_drops[7]]`
+    lo = 0.0
+    i, j = 1, 1
+    while i <= 7
+        hi_r, i, j = next_gamma_boundary(right_drops, i, j)
+        if hi_r > lo
+            half = (hi_r - lo) / 2
+            middle = (hi_r + lo) / 2
+            @inbounds for k in 1:n
+                t = middle + half * nodes[k]
+                wsum += gl_weights[k] * half * exp(a * (t - expm1(t)))
+            end
+            lo = hi_r
+        end
+    end
+    return wsum
+end
 
 function gamma_points(rule::UnconstrainedLegendre, a::Float64, θ)
-    us, weights = panel_rule(rule, v -> a * v - exp(v), log(a))
-    lower, upper = log(floatmin(Float64)), log(floatmax(Float64))
-    logθ = log(ForwardDiff.value(θ))
-    points = [θ * exp(clamp(v, lower - logθ, upper - logθ)) for v in us]
+    θv = check_gamma_params(a, θ)
+    inva = inv(a)
+    left_drops = map(d -> gamma_drop_left(d * inva), PANEL_DROPS)
+    right_drops = map(d -> gamma_drop_right(d * inva), PANEL_DROPS)
+    n = length(rule.nodes)
+    total = (gamma_panel_count(left_drops) + gamma_panel_count(right_drops)) * n
+    T = typeof(θ * 1.0)
+    points = Vector{T}(undef, total)
+    weights = Vector{Float64}(undef, total)
+    nodes, gl_weights = rule.nodes, rule.weights
+    loga = log(a)
+    logθ = log(θv)
+    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
+
+    wsum = 0.0
+    pos = 0
+    hi = @inbounds left_drops[7]
+    i, j = 6, init_gamma_left_j(hi)
+    while hi > 0.0
+        lo, i, j = prev_gamma_boundary(left_drops, i, j)
+        if hi > lo
+            half = (hi - lo) / 2
+            middle = -(hi + lo) / 2
+            @inbounds for k in 1:n
+                t = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(a * (t - expm1(t)))
+                wsum += wt
+                pos += 1
+                points[pos] = θ * exp(clamp(loga + t, lower, upper))
+                weights[pos] = wt
+            end
+            hi = lo
+        end
+    end
+    lo = 0.0
+    i, j = 1, 1
+    while i <= 7
+        hi_r, i, j = next_gamma_boundary(right_drops, i, j)
+        if hi_r > lo
+            half = (hi_r - lo) / 2
+            middle = (hi_r + lo) / 2
+            @inbounds for k in 1:n
+                t = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(a * (t - expm1(t)))
+                wsum += wt
+                pos += 1
+                points[pos] = θ * exp(clamp(loga + t, lower, upper))
+                weights[pos] = wt
+            end
+            lo = hi_r
+        end
+    end
+    invsum = inv(wsum)
+    @inbounds for k in 1:total
+        weights[k] *= invsum
+    end
     return ExpectationPointSet(points, weights)
+end
+
+function gamma_expectation(rule::UnconstrainedLegendre, f::F, a::Float64, θ) where {F}
+    θv = check_gamma_params(a, θ)
+    inva = inv(a)
+    left_drops = map(d -> gamma_drop_left(d * inva), PANEL_DROPS)
+    right_drops = map(d -> gamma_drop_right(d * inva), PANEL_DROPS)
+    invsum = inv(gamma_unnorm_weight_sum(rule, a, left_drops, right_drops))
+    nodes, gl_weights = rule.nodes, rule.weights
+    n = length(nodes)
+    loga = log(a)
+    logθ = log(θv)
+    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
+
+    # First left panel sets the accumulator's exact type (supports Duals and vectors)
+    hi = @inbounds left_drops[7]
+    i, j = 6, init_gamma_left_j(hi)
+    lo, i, j = prev_gamma_boundary(left_drops, i, j)
+    while hi <= lo && hi > 0.0
+        lo, i, j = prev_gamma_boundary(left_drops, i, j)
+    end
+    half = (hi - lo) / 2
+    middle = -(hi + lo) / 2
+    t1 = @inbounds middle + half * nodes[1]
+    wt1 = @inbounds gl_weights[1] * half * exp(a * (t1 - expm1(t1))) * invsum
+    result = wt1 * f(θ * exp(clamp(loga + t1, lower, upper)))
+    @inbounds for k in 2:n
+        t = middle + half * nodes[k]
+        wt = gl_weights[k] * half * exp(a * (t - expm1(t))) * invsum
+        result += wt * f(θ * exp(clamp(loga + t, lower, upper)))
+    end
+    hi = lo
+
+    while hi > 0.0
+        lo, i, j = prev_gamma_boundary(left_drops, i, j)
+        if hi > lo
+            half = (hi - lo) / 2
+            middle = -(hi + lo) / 2
+            @inbounds for k in 1:n
+                t = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(a * (t - expm1(t))) * invsum
+                result += wt * f(θ * exp(clamp(loga + t, lower, upper)))
+            end
+            hi = lo
+        end
+    end
+
+    lo = 0.0
+    i, j = 1, 1
+    while i <= 7
+        hi_r, i, j = next_gamma_boundary(right_drops, i, j)
+        if hi_r > lo
+            half = (hi_r - lo) / 2
+            middle = (hi_r + lo) / 2
+            @inbounds for k in 1:n
+                t = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(a * (t - expm1(t))) * invsum
+                result += wt * f(θ * exp(clamp(loga + t, lower, upper)))
+            end
+            lo = hi_r
+        end
+    end
+    return result
 end
 
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Beta)
