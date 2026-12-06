@@ -6,6 +6,21 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
 
 ## [Unreleased]
 
+## [1.0.1]
+
+### Changed
+
+- Add closed-form `Normal` and `ExponentialFamily` univariate-Gaussian fast paths for
+  `UnconstrainedLegendre` (`prepare_expectation` and zero-allocation `expectation`), replacing
+  generic numerical root-finding with symmetric analytical panel boundaries in standard
+  coordinates and supporting `ForwardDiff` dual numbers through both `mean` and `std` (#64).
+- Add direct zero-allocation `expectation(::GaussHermite, f, q)` methods for `Normal`,
+  `LogNormal`, `LogitNormal`, and `ExponentialFamily` univariate Gaussians, avoiding
+  `ExpectationPointSet` heap allocations (#64).
+- Add `Normal` fast-path benchmarks to the `PkgBenchmark` suite (#64).
+
+## [1.0.0]
+
 ExpectationApproximations 1.0 is a rewrite. It implements numerical backends for the expectation
 protocol of BayesBase 1.7, and Gaussian approximations of a density.
 
@@ -92,4 +107,6 @@ protocol of BayesBase 1.7, and Gaussian approximations of a density.
   constrained unscented transform, and with them the dependencies on AdvancedHMC, Optim,
   Optimisers, TensorOperations, FastGaussQuadrature and others.
 
-[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/commits/main
+[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/releases/tag/v1.0.0
