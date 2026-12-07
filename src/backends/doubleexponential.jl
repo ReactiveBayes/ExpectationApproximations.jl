@@ -19,7 +19,7 @@ as `log x` smooth in `u`. A uniform trapezoidal rule of `n` points on the drop-4
 `[u_lo, u_hi]` therefore converges super-exponentially, reaching about `1e-15` accuracy with `n = 48`
 points across shapes `a ∈ [0.05, 10⁸]`, with roughly 3–4× fewer integrand evaluations than
 [`UnconstrainedLegendre`](@ref) in 1D (and 8–15× fewer in 2D product expectations) and zero
-allocations in direct [`BayesBase.expectation`](@extref).
+allocations in direct `BayesBase.expectation`.
 
 `InverseGamma(α, θ)` is integrated as `θ / Y` with `Y ~ Gamma(α, 1)`, and `Weibull(k, θ)` as
 `θ Y^(1/k)` with `Y ~ Exponential(1)`.
