@@ -3,9 +3,14 @@
     rule = EA.DoubleExponential()
     @test length(rule) == 48
     @test rule == EA.DoubleExponential(48)
+    @test hash(rule) == hash(EA.DoubleExponential(48))
+    @test hash(rule) != hash(EA.DoubleExponential(32))
     @test sprint(show, rule) == "DoubleExponential(48)"
     @test_throws ArgumentError EA.DoubleExponential(0)
     @test_throws ArgumentError EA.DoubleExponential(1)
+    @test EA.lambert_w0(0.0) == 0.0
+    @test_throws ArgumentError EA.gamma_de_points(48, 0.0, 1.0)
+    @test_throws ArgumentError EA.gamma_de_expectation(48, log, 1.0, 0.0)
 
     for a in (0.05, 0.1, 0.3, 1.0, 2.0, 5.0, 10.0, 1.0e4, 1.0e8), θ in (1.0e-3, 2.0, 1.0e3)
         @test P.expectation(rule, log, Gamma(a, θ)) ≈ digamma(a) + log(θ) atol = 1.0e-10 rtol = 1.0e-12

@@ -153,7 +153,7 @@ end
 
     # Right root (u > u₀): g is strictly decreasing on (u₀, ∞)
     lo_r = u0
-    hi_r = u0 + max(1.0e-12, min(s, log1p(D * inva + s) + 0.5))
+    hi_r = u0 + max(1.0e-12, min(s, 1.0))
     while gamma_de_logweight(hi_r, a, inva)[2] > target
         lo_r = hi_r
         hi_r = u0 + 2.0 * (hi_r - u0)

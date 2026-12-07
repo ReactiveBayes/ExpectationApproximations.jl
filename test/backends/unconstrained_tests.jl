@@ -115,7 +115,7 @@ end
 @testitem "UnconstrainedLegendre: Gamma analytic fast path" tags = [:backends, :alloc] setup = [EAHelpers] begin
     using Distributions, ForwardDiff, SpecialFunctions
     rule = EA.UnconstrainedLegendre()
-    for (a, θ) in ((0.05, 1.0), (0.3, 2.0), (1.0, 0.5), (25.0, 4.0e-6), (1.0e4, 2.0), (1.0e8, 1.0e-3))
+    for (a, θ) in ((0.05, 1.0), (0.3, 2.0), (1.0, 0.5), (1.0 / (exp(1.0) - 2.0), 1.0), (25.0, 4.0e-6), (1.0e4, 2.0), (1.0e8, 1.0e-3))
         q = Gamma(a, θ)
         prepared = P.prepare_expectation(rule, q)
         @test issorted(prepared.points)

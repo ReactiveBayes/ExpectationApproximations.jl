@@ -276,9 +276,6 @@ function gamma_expectation(rule::UnconstrainedLegendre, f::F, a::Float64, θ) wh
     hi = @inbounds left_drops[7]
     i, j = 6, init_gamma_left_j(hi)
     lo, i, j = prev_gamma_boundary(left_drops, i, j)
-    while hi <= lo && hi > 0.0
-        lo, i, j = prev_gamma_boundary(left_drops, i, j)
-    end
     half = (hi - lo) / 2
     middle = -(hi + lo) / 2
     t1 = @inbounds middle + half * nodes[1]
