@@ -74,7 +74,22 @@ end
     registry = P.ExpectationBackendRegistry()
     EA.register_backends!(; registry, priority = 3)
     @test P.expectation_backend_priority(EA.GaussHermite(16); registry) == 3
-    @test P.expectation_backend_priority(EA.DoubleExponential(48); registry) == 3
-    @test P.expectation_backend_priority(EA.UnconstrainedLegendre(8); registry) == -7
+    @test P.expectation_backend_priority(EA.DoubleExponential(48); registry) == 4
+    @test P.expectation_backend_priority(EA.UnconstrainedLegendre(8); registry) == 3
     @test P.expectation_backend_priority(EA.QuantileLegendre(16); registry) == -97
+end
+
+@testitem "register_backends!: only QuantileLegendre is a last resort" tags = [:backends] setup = [EAHelpers] begin
+    using Distributions
+    # a negative priority marks a last resort in BayesBase, which RxInfer reports as a note: the
+    # rule of a family it was made for has none
+    registry = P.ExpectationBackendRegistry()
+    EA.register_backends!(; registry)
+    frozen = P.ExpectationFirstOf(P.ExpectationDynamicRouter(registry))
+    for q in (Normal(0.0, 1.0), LogNormal(0.0, 1.0), Gamma(2.0, 1.0), Beta(2.0, 3.0), Weibull(2.0, 1.0), InverseGamma(3.0, 1.0), Categorical([0.5, 0.5]))
+        backend = P.which_expectation_backend(frozen, sin, q)
+        @test P.expectation_backend_priority(backend; registry) >= 0
+    end
+    @test P.which_expectation_backend(frozen, sin, Cauchy(0.0, 1.0)) == EA.QuantileLegendre(16)
+    @test P.expectation_backend_priority(EA.QuantileLegendre(16); registry) < 0
 end

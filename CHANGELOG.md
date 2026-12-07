@@ -20,6 +20,17 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
   log-density has dropped by 42 to rounding, where they were up to `4e-2` short of it, which moves
   expectations of smooth integrands at the level of rounding (#67).
 
+## [1.1.1] - 2026-12-07
+
+### Fixed
+
+- `register_backends!` registers `UnconstrainedLegendre` at the given priority again, and
+  `DoubleExponential` 1 above it, so that `DoubleExponential` is still chosen for its families. In
+  1.1.0, `UnconstrainedLegendre` was registered 10 below, and its negative priority marked it as a
+  last resort for the families it is the rule for, such as `Beta`, `LogNormal` and the
+  logit-normal and log-normal beliefs of RxInfer's `fallback = LocalLaplace()`, which RxInfer then
+  reported as a `:last_resort_expectation` note. The backends chosen are those of 1.1.0.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added
@@ -141,7 +152,8 @@ protocol of BayesBase 1.7, and Gaussian approximations of a density.
   constrained unscented transform, and with them the dependencies on AdvancedHMC, Optim,
   Optimisers, TensorOperations, FastGaussQuadrature and others.
 
-[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/releases/tag/v1.0.0
