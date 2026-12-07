@@ -79,9 +79,10 @@ of 0.3, where the mass piles up at zero, Gauss–Laguerre is off by about 1. In 
 double-exponential coordinate ``v(u) = \log a + u - e^{-u}/a`` (Takahasi & Mori, 1974; Sugihara,
 1997; Mori & Sugihara, 2001; Trefethen & Weideman, 2014), both tails decay double-exponentially
 while ``\log x`` stays smooth, so [`DoubleExponential`](@ref) — the rule of [`EADefault`](@ref)
-for Gamma-family distributions — reaches machine precision in 48 points (roughly 3–4× fewer points
-than [`UnconstrainedLegendre`](@ref), which remains the default for `Beta` and is available
-explicitly for multi-panel resolution of sharply localised integrands). Such integrands are the
+for Gamma-family distributions — reaches machine precision in 48 points, where
+[`UnconstrainedLegendre`](@ref) takes 112 to 184. The latter remains the rule for `Beta`, and is
+available explicitly for integrands that change over a fraction of a standard deviation, which its
+panels resolve better. Such integrands are the
 usual ones in inference: the expected logarithm of a rate or a probability, and the log-density of
 a count or a binary observation. Where a closed form exists, it is still the better choice: a
 router can put a closed-form backend first, and an integrand that has a closed form is then not

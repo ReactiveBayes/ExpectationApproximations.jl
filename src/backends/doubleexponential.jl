@@ -16,17 +16,24 @@ map
 makes **both** tails of the transformed density decay double-exponentially (`exp(-e⁻ᵘ)` on the left
 and `exp(-a eᵘ)` on the right) while keeping logarithmic and algebraic boundary singularities such
 as `log x` smooth in `u`. A uniform trapezoidal rule of `n` points on the drop-42 interval
-`[u_lo, u_hi]` therefore converges super-exponentially, reaching about `1e-15` accuracy with `n = 48`
-points across shapes `a ∈ [0.05, 10⁸]`, with roughly 3–4× fewer integrand evaluations than
-[`UnconstrainedLegendre`](@ref) in 1D (and 8–15× fewer in 2D product expectations) and zero
-allocations in direct `BayesBase.expectation`.
+`[u_lo, u_hi]` therefore converges super-exponentially: with `n = 48` points, `E[log x]` and the
+moments `E[xᵏ]` for `k ≤ 3` are accurate to about `1e-14` across shapes `a ∈ [0.05, 10⁸]`, where
+[`UnconstrainedLegendre`](@ref) takes 112 to 184 points, and a product of two such distributions
+takes `48²` points instead of `112²` to `184²`. The direct `BayesBase.expectation` does not
+allocate.
+
+That accuracy holds for integrands that are smooth on the scale of the distribution, such as
+logarithms, powers and the log-densities of observations. An integrand that changes over a fraction
+of the standard deviation `σ` needs more points: for `logistic(10 (x - c) / σ)` with `c` near the
+mean, `DoubleExponential(48)` is off by up to `4e-3`, `UnconstrainedLegendre()` by up to `2e-4`
+and `DoubleExponential(144)` by up to `4e-7`. Jumps and kinks converge slowly under all of them.
 
 `InverseGamma(α, θ)` is integrated as `θ / Y` with `Y ~ Gamma(α, 1)`, and `Weibull(k, θ)` as
 `θ Y^(1/k)` with `Y ~ Exponential(1)`.
 
-As in [`UnconstrainedLegendre`](@ref), a point whose `x` would round onto the boundary of `Float64`
-(`x < floatmin()` or `x > floatmax()`) is clamped to the nearest representable value and keeps its
-weight. Dual numbers pass through the scale `θ` and through the integrand, while shape parameters
+As in [`UnconstrainedLegendre`](@ref), a point whose `x` would fall outside the positive normal
+`Float64` numbers (`x < floatmin()` or `x > floatmax()`) is clamped to the nearest of them and keeps
+its weight. Dual numbers pass through the scale `θ` and through the integrand, while shape parameters
 must be plain numbers.
 
 # References
@@ -81,22 +88,29 @@ BayesBase.expectation(rule::DoubleExponential, f::F, q::Chisq) where {F} = gamma
 BayesBase.prepare_expectation(rule::DoubleExponential, q::Erlang) = gamma_de_points(rule.n, Float64(shape(q)), scale(q))
 BayesBase.expectation(rule::DoubleExponential, f::F, q::Erlang) where {F} = gamma_de_expectation(rule.n, f, Float64(shape(q)), scale(q))
 
+# `InverseGamma(α, θ)` is `θ / Y`, so `log(x / θ) = -(log(α) + vs)`, decreasing in `vs`
 function BayesBase.prepare_expectation(rule::DoubleExponential, q::InverseGamma)
-    α, θ = params(q)
-    return invgamma_de_points(rule.n, shapevalue(α), θ)
+    α, θ = shapevalue(shape(q)), scale(q)
+    check_shape_scale(:InverseGamma, α, θ)
+    return de_points(rule.n, α, θ, invgamma_logx(α), true)
 end
 function BayesBase.expectation(rule::DoubleExponential, f::F, q::InverseGamma) where {F}
-    α, θ = params(q)
-    return invgamma_de_expectation(rule.n, f, shapevalue(α), θ)
+    α, θ = shapevalue(shape(q)), scale(q)
+    check_shape_scale(:InverseGamma, α, θ)
+    return de_expectation(rule.n, f, α, θ, invgamma_logx(α), true)
 end
+invgamma_logx(α::Float64) = (logα = log(α); vs -> -(logα + vs))
 
+# `Weibull(k, θ)` is `θ Y^(1/k)` with `Y ~ Exponential(1)`, so `log(x / θ) = vs / k`
 function BayesBase.prepare_expectation(rule::DoubleExponential, q::Weibull)
-    k, θ = params(q)
-    return weibull_de_points(rule.n, shapevalue(k), θ)
+    k, θ = shapevalue(shape(q)), scale(q)
+    check_shape_scale(:Weibull, k, θ)
+    return de_points(rule.n, 1.0, θ, Base.Fix2(*, inv(k)), false)
 end
 function BayesBase.expectation(rule::DoubleExponential, f::F, q::Weibull) where {F}
-    k, θ = params(q)
-    return weibull_de_expectation(rule.n, f, shapevalue(k), θ)
+    k, θ = shapevalue(shape(q)), scale(q)
+    check_shape_scale(:Weibull, k, θ)
+    return de_expectation(rule.n, f, 1.0, θ, Base.Fix2(*, inv(k)), false)
 end
 
 const DE_TAIL_DROP = 42.0
@@ -117,12 +131,16 @@ const DE_TAIL_DROP = 42.0
     return w
 end
 
-@inline function check_gamma_params(a::Float64, θ)
+@inline function check_shape_scale(family::Symbol, shape::Float64, θ)
     θv = Float64(ForwardDiff.value(θ))
-    (isfinite(a) && a > 0 && isfinite(θv) && θv > 0) ||
-        throw(ArgumentError("the Gamma parameters must be finite and positive, got shape = $a, scale = $θv"))
-    return θv
+    (isfinite(shape) && shape > 0 && isfinite(θv) && θv > 0) ||
+        throw(ArgumentError("the $family parameters must be finite and positive, got shape = $shape, scale = $θv"))
+    return nothing
 end
+
+# `θ exp(y)` for a scale `θ`, which may be a dual number, clamped to the positive normal `Float64`
+# numbers: a point that would round to zero or overflow keeps its weight at the nearest of them
+@inline positive_point(θ, y) = clamp(θ * exp(y), floatmin(Float64), floatmax(Float64))
 
 # Log-density (up to a constant) and derivative of the Mori–Sugihara DE coordinate `u`:
 #   v(u) = log(a) + vs(u),  vs(u) = u - exp(-u) / a
@@ -144,7 +162,7 @@ end
 
 # Endpoints `[u_lo, u_hi]` where the Mori–Sugihara DE log-density `g(u)` has dropped by `D` below
 # its reference value `g(u₀) = log1p(W₀(1 / a))`, solved by safeguarded Newton–bisection.
-@inline function gamma_de_bounds(a::Float64, D::Float64 = DE_TAIL_DROP)
+function solve_gamma_de_bounds(a::Float64, D::Float64 = DE_TAIL_DROP)
     inva = inv(a)
     u0 = lambert_w0(inva)
     g0 = log1p(u0)
@@ -196,158 +214,66 @@ end
     return u_lo, u_hi, g0
 end
 
-@inline function gamma_de_weight_sum(n::Int, u_lo::Float64, h::Float64, a::Float64, inva::Float64, g0::Float64)
-    wsum = 0.0
-    for k in 1:n
-        u = u_lo + (k - 1) * h
-        _, gk = gamma_de_logweight(u, a, inva)
-        wsum += exp(gk - g0)
-    end
-    return wsum
+# `Exponential` and `Weibull` distributions use the bounds of a unit shape, which are computed once
+const UNIT_SHAPE_DE_BOUNDS = solve_gamma_de_bounds(1.0)
+gamma_de_bounds(a::Float64) = a == 1.0 ? UNIT_SHAPE_DE_BOUNDS : solve_gamma_de_bounds(a)
+
+# The standard coordinate `vs = log(y / a)` of `Y ~ Gamma(a, 1)` at the `k`-th node, and its weight
+# before normalisation. The nodes run up `u`, or down it when `descending`.
+@inline function de_node(k::Int, a::Float64, inva::Float64, u_lo::Float64, u_hi::Float64, h::Float64, g0::Float64, descending::Bool)
+    u = descending ? u_hi - (k - 1) * h : u_lo + (k - 1) * h
+    vs, g = gamma_de_logweight(u, a, inva)
+    return vs, exp(g - g0)
 end
 
+# The rule for `x = θ exp(logx(vs))`, a monotone function of `Y ~ Gamma(a, 1)`. When `logx` is
+# decreasing, `descending` reverses the nodes, so that the points are ascending in `x` either way.
+function de_points(n::Int, a::Float64, θ, logx::M, descending::Bool) where {M}
+    u_lo, u_hi, g0 = gamma_de_bounds(a)
+    h = (u_hi - u_lo) / (n - 1)
+    inva = inv(a)
+    points = Vector{typeof(θ * 1.0)}(undef, n)
+    weights = Vector{Float64}(undef, n)
+    wsum = 0.0
+    @inbounds for k in 1:n
+        vs, wk = de_node(k, a, inva, u_lo, u_hi, h, g0, descending)
+        wsum += wk
+        points[k] = positive_point(θ, logx(vs))
+        weights[k] = wk
+    end
+    invsum = inv(wsum)
+    @inbounds for k in 1:n
+        weights[k] *= invsum
+    end
+    return ExpectationPointSet(points, weights)
+end
+
+# The expectation over `de_points`, summed in the same order, without allocating
+function de_expectation(n::Int, f::F, a::Float64, θ, logx::M, descending::Bool) where {F, M}
+    u_lo, u_hi, g0 = gamma_de_bounds(a)
+    h = (u_hi - u_lo) / (n - 1)
+    inva = inv(a)
+    wsum = 0.0
+    for k in 1:n
+        wsum += de_node(k, a, inva, u_lo, u_hi, h, g0, descending)[2]
+    end
+    invsum = inv(wsum)
+    # The first term sets the type of the sum, so that dual numbers and vectors pass through
+    vs, wk = de_node(1, a, inva, u_lo, u_hi, h, g0, descending)
+    result = (wk * invsum) * f(positive_point(θ, logx(vs)))
+    for k in 2:n
+        vs, wk = de_node(k, a, inva, u_lo, u_hi, h, g0, descending)
+        result += (wk * invsum) * f(positive_point(θ, logx(vs)))
+    end
+    return result
+end
+
+# `Gamma(a, θ)` is `θ Y`, so `log(x / θ) = log(a) + vs`
 function gamma_de_points(n::Int, a::Float64, θ)
-    θv = check_gamma_params(a, θ)
-    u_lo, u_hi, g0 = gamma_de_bounds(a)
-    h = (u_hi - u_lo) / (n - 1)
-    inva = inv(a)
-    loga = log(a)
-    logθ = log(θv)
-    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
-    T = typeof(θ * 1.0)
-    points = Vector{T}(undef, n)
-    weights = Vector{Float64}(undef, n)
-    wsum = 0.0
-    @inbounds for k in 1:n
-        u = u_lo + (k - 1) * h
-        vs, gk = gamma_de_logweight(u, a, inva)
-        wk = exp(gk - g0)
-        wsum += wk
-        points[k] = θ * exp(clamp(loga + vs, lower, upper))
-        weights[k] = wk
-    end
-    invsum = inv(wsum)
-    @inbounds for k in 1:n
-        weights[k] *= invsum
-    end
-    return ExpectationPointSet(points, weights)
+    check_shape_scale(:Gamma, a, θ)
+    return de_points(n, a, θ, Base.Fix1(+, log(a)), false)
 end
-
 function gamma_de_expectation(n::Int, f::F, a::Float64, θ) where {F}
-    θv = check_gamma_params(a, θ)
-    u_lo, u_hi, g0 = gamma_de_bounds(a)
-    h = (u_hi - u_lo) / (n - 1)
-    inva = inv(a)
-    loga = log(a)
-    logθ = log(θv)
-    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
-    invsum = inv(gamma_de_weight_sum(n, u_lo, h, a, inva, g0))
-    vs1, g1 = gamma_de_logweight(u_lo, a, inva)
-    result = (exp(g1 - g0) * invsum) * f(θ * exp(clamp(loga + vs1, lower, upper)))
-    for k in 2:n
-        u = u_lo + (k - 1) * h
-        vs, gk = gamma_de_logweight(u, a, inva)
-        wk = exp(gk - g0) * invsum
-        result += wk * f(θ * exp(clamp(loga + vs, lower, upper)))
-    end
-    return result
-end
-
-function invgamma_de_points(n::Int, α::Float64, θ)
-    θv = check_gamma_params(α, θ)
-    u_lo, u_hi, g0 = gamma_de_bounds(α)
-    h = (u_hi - u_lo) / (n - 1)
-    inva = inv(α)
-    logα = log(α)
-    logθ = log(θv)
-    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
-    T = typeof(θ * 1.0)
-    points = Vector{T}(undef, n)
-    weights = Vector{Float64}(undef, n)
-    wsum = 0.0
-    # Traverse u downwards so x = θ exp(-v) is ascending
-    @inbounds for k in 1:n
-        u = u_hi - (k - 1) * h
-        vs, gk = gamma_de_logweight(u, α, inva)
-        wk = exp(gk - g0)
-        wsum += wk
-        points[k] = θ * exp(clamp(-(logα + vs), lower, upper))
-        weights[k] = wk
-    end
-    invsum = inv(wsum)
-    @inbounds for k in 1:n
-        weights[k] *= invsum
-    end
-    return ExpectationPointSet(points, weights)
-end
-
-function invgamma_de_expectation(n::Int, f::F, α::Float64, θ) where {F}
-    θv = check_gamma_params(α, θ)
-    u_lo, u_hi, g0 = gamma_de_bounds(α)
-    h = (u_hi - u_lo) / (n - 1)
-    inva = inv(α)
-    logα = log(α)
-    logθ = log(θv)
-    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
-    wsum = 0.0
-    for k in 1:n
-        u = u_hi - (k - 1) * h
-        _, gk = gamma_de_logweight(u, α, inva)
-        wsum += exp(gk - g0)
-    end
-    invsum = inv(wsum)
-    vs1, g1 = gamma_de_logweight(u_hi, α, inva)
-    result = (exp(g1 - g0) * invsum) * f(θ * exp(clamp(-(logα + vs1), lower, upper)))
-    for k in 2:n
-        u = u_hi - (k - 1) * h
-        vs, gk = gamma_de_logweight(u, α, inva)
-        wk = exp(gk - g0) * invsum
-        result += wk * f(θ * exp(clamp(-(logα + vs), lower, upper)))
-    end
-    return result
-end
-
-function weibull_de_points(n::Int, shape_k::Float64, θ)
-    θv = check_gamma_params(shape_k, θ)
-    u_lo, u_hi, g0 = gamma_de_bounds(1.0)
-    h = (u_hi - u_lo) / (n - 1)
-    invk = inv(shape_k)
-    logθ = log(θv)
-    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
-    T = typeof(θ * 1.0)
-    points = Vector{T}(undef, n)
-    weights = Vector{Float64}(undef, n)
-    wsum = 0.0
-    @inbounds for k in 1:n
-        u = u_lo + (k - 1) * h
-        vs, gk = gamma_de_logweight(u, 1.0, 1.0)
-        wk = exp(gk - g0)
-        wsum += wk
-        points[k] = θ * exp(clamp(vs * invk, lower, upper))
-        weights[k] = wk
-    end
-    invsum = inv(wsum)
-    @inbounds for k in 1:n
-        weights[k] *= invsum
-    end
-    return ExpectationPointSet(points, weights)
-end
-
-function weibull_de_expectation(n::Int, f::F, shape_k::Float64, θ) where {F}
-    θv = check_gamma_params(shape_k, θ)
-    u_lo, u_hi, g0 = gamma_de_bounds(1.0)
-    h = (u_hi - u_lo) / (n - 1)
-    invk = inv(shape_k)
-    logθ = log(θv)
-    lower, upper = log(floatmin(Float64)) - logθ, log(floatmax(Float64)) - logθ
-    invsum = inv(gamma_de_weight_sum(n, u_lo, h, 1.0, 1.0, g0))
-    vs1, g1 = gamma_de_logweight(u_lo, 1.0, 1.0)
-    result = (exp(g1 - g0) * invsum) * f(θ * exp(clamp(vs1 * invk, lower, upper)))
-    for k in 2:n
-        u = u_lo + (k - 1) * h
-        vs, gk = gamma_de_logweight(u, 1.0, 1.0)
-        wk = exp(gk - g0) * invsum
-        result += wk * f(θ * exp(clamp(vs * invk, lower, upper)))
-    end
-    return result
+    check_shape_scale(:Gamma, a, θ)
+    return de_expectation(n, f, a, θ, Base.Fix1(+, log(a)), false)
 end

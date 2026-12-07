@@ -125,6 +125,11 @@ end
         @test P.expectation(rule, log, q) ≈ digamma(a) + log(θ) atol = 1.0e-10 rtol = 1.0e-12
         @test allocations(P.expectation, rule, log, q) == 0
     end
+    # Away from ties between a drop and a distance, which bisection splits by a sliver, the panels
+    # in closed form are those `panel_rule` finds
+    for a in (0.05, 0.3, 1.0, 2.0, 25.0, 1.0e4, 1.0e8)
+        @test length(P.prepare_expectation(rule, Gamma(a, 1.0)).points) == length(first(EA.panel_rule(rule, v -> a * v - exp(v), log(a))))
+    end
     for q in (Exponential(3.0), Chisq(5.0), Erlang(3, 2.0))
         @test P.expectation(rule, log, q) == P.expectation(P.prepare_expectation(rule, q), log)
         @test allocations(P.expectation, rule, log, q) == 0

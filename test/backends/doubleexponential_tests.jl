@@ -25,6 +25,15 @@
     @test P.expectation(rule, identity, InverseGamma(3.5, 1.5)) ≈ mean(InverseGamma(3.5, 1.5)) rtol = 1.0e-12
     @test P.expectation(rule, identity, Weibull(0.7, 2.0)) ≈ mean(Weibull(0.7, 2.0)) rtol = 1.0e-12
     @test P.expectation(rule, log, Weibull(0.7, 2.0)) ≈ log(2.0) - Base.MathConstants.eulergamma / 0.7 atol = 1.0e-12
+    @test_throws "Weibull parameters" P.expectation(rule, log, Weibull(0.0, 2.0; check_args = false))
+    @test_throws "InverseGamma parameters" P.prepare_expectation(rule, InverseGamma(2.0, 0.0; check_args = false))
+
+    # Small shapes put the heavy tail of an InverseGamma beyond floatmax(), and that of a Weibull
+    # beyond both ends: the points stay finite and positive
+    for q in (InverseGamma(0.01, 0.001), InverseGamma(0.05, 2.0), Weibull(0.01, 1.0e3))
+        @test all(x -> floatmin() <= x <= floatmax(), P.prepare_expectation(rule, q).points)
+    end
+    @test P.expectation(rule, log, InverseGamma(0.05, 2.0)) ≈ log(2.0) - digamma(0.05) rtol = 1.0e-10
 
     # Average energy of a Poisson observation under Gamma(0.3, 2)
     y, a, θ = 7, 0.3, 2.0
