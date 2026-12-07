@@ -5,7 +5,7 @@ CurrentModule = ExpectationApproximations
 # How a backend is chosen
 
 Each quadrature rule is made for one family of distributions: Gauss–Hermite for Gaussians,
-Gauss–Legendre in the logarithm for Gammas, an exact sum for categorical distributions. A model usually contains
+mixed double-exponential quadrature for Gammas, Gauss–Legendre in the logit for Betas, an exact sum for categorical distributions. A model usually contains
 several families, so it needs a backend that chooses a rule for each distribution.
 
 ```@example routing
@@ -39,18 +39,18 @@ that supports the integrand and the distribution. [`EADefault`](@ref) is such a 
 rule per family:
 
 ```julia
-EADefault(n = 16) = ExpectationFirstOf(ExactSum(), GaussHermite(n), UnconstrainedLegendre(), QuantileLegendre(n))
+EADefault(n = 16) = ExpectationFirstOf(ExactSum(), GaussHermite(n), DoubleExponential(), UnconstrainedLegendre(), QuantileLegendre(n))
 ```
 
 `BayesBase.which_expectation_backend` shows the choice:
 
 ```@example routing
 backend = EA.EADefault()
-distributions = (Normal(0.0, 1.0), Gamma(2.0, 1.0), Beta(2.0, 3.0), Categorical([0.5, 0.5]), Weibull(2.0, 1.0))
+distributions = (Normal(0.0, 1.0), Gamma(2.0, 1.0), Beta(2.0, 3.0), Categorical([0.5, 0.5]), Cauchy(0.0, 1.0))
 [nameof(typeof(q)) => nameof(typeof(BayesBase.which_expectation_backend(backend, sin, q))) for q in distributions]
 ```
 
-The Weibull distribution has no rule of its own, so it goes to [`QuantileLegendre`](@ref), the
+The Cauchy distribution has no rule of its own, so it goes to [`QuantileLegendre`](@ref), the
 fallback for continuous univariate distributions. A distribution that none of the rules supports,
 such as `Poisson`, has no backend, and an expectation under it throws
 `BayesBase.UnsupportedExpectationError`:

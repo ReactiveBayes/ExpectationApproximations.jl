@@ -22,6 +22,7 @@ nothing # hide
 | Backend | Distributions | Points | Exact for | Label |
 |:--------|:--------------|:-------|:----------|:------|
 | [`GaussHermite`](@ref)`(n)` | `Normal`, `MvNormal`, `LogNormal`, `LogitNormal`, [`TransformedGaussian`](@ref) | ``n^d``, at most 10 000 | polynomials of degree ``\le 2n - 1`` in the Gaussian variable | none |
+| [`DoubleExponential`](@ref)`(n)` | `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull` | ``n`` (default 48), up to ``4n - 3`` where the integrand is sharp | nothing, but super-exponentially accurate for integrands singular at zero | none |
 | [`UnconstrainedLegendre`](@ref)`(n)` | `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull`, `Beta` | about ``14n`` to ``26n`` | nothing, but accurate for integrands singular at the boundary | none |
 | [`GaussLaguerre`](@ref)`(n)` | `Gamma`, `Exponential`, any shape | ``n`` | polynomials of degree ``\le 2n - 1`` | none |
 | [`GaussJacobi`](@ref)`(n)` | `Beta` | ``n`` | polynomials of degree ``\le 2n - 1`` | none |
@@ -57,6 +58,7 @@ deviation(backend, f, q, exact) = abs(BayesBase.expectation(backend, f, q) - exa
 smooth(backend, a) = deviation(backend, x -> exp(-x), Gamma(a, 1.0), 2.0^-a)
 singular(backend, a) = deviation(backend, log, Gamma(a, 1.0), digamma(a))
 for a in (2.5, 0.3), (name, backend) in (
+        "DoubleExponential()" => EA.DoubleExponential(),
         "UnconstrainedLegendre()" => EA.UnconstrainedLegendre(),
         "GaussLaguerre(16)" => EA.GaussLaguerre(16),
         "GaussLaguerre(64)" => EA.GaussLaguerre(64),
@@ -73,13 +75,20 @@ whose error decreases only algebraically.
 
 The logarithm is singular at zero, and its expectation is where Gauss–Laguerre and the quantile
 rule fall short: both are off by about ``10^{-3}`` at 16 points for a shape of 2.5, and at a shape
-of 0.3, where the mass piles up at zero, Gauss–Laguerre is off by about 1. In the logarithm of ``x`` the integrand is smooth, so
-[`UnconstrainedLegendre`](@ref), the rule of [`EADefault`](@ref) for these families, is accurate
-to rounding for both integrands at both shapes. Such integrands are the usual ones in inference:
-the expected logarithm of a rate or a probability, and the log-density of a count or a binary
-observation. Where a closed form exists, it is still the better choice: a router can put a
-closed-form backend first, and an integrand that has a closed form is then not integrated
-numerically.
+of 0.3, where the mass piles up at zero, Gauss–Laguerre is off by about 1. In the mixed
+double-exponential coordinate ``v(u) = \log a + u - e^{-u}/a`` (Takahasi & Mori, 1974; Sugihara,
+1997; Mori & Sugihara, 2001; Trefethen & Weideman, 2014), both tails decay double-exponentially
+while ``\log x`` stays smooth, so [`DoubleExponential`](@ref) — the rule of [`EADefault`](@ref)
+for Gamma-family distributions — reaches machine precision in 48 points, where
+[`UnconstrainedLegendre`](@ref) takes 112 to 184. The latter remains the rule for `Beta`. An
+integrand that changes over a fraction of a standard deviation, such as a steep sigmoid, needs
+more points than 48: a direct expectation compares the odd nodes with the even ones, and halves
+the step, to 95 and then 189 points, while they disagree by more than `rtol`. Integrands singular
+at the boundary are the
+usual ones in inference: the expected logarithm of a rate or a probability, and the log-density of
+a count or a binary observation. Where a closed form exists, it is still the better choice: a
+router can put a closed-form backend first, and an integrand that has a closed form is then not
+integrated numerically.
 
 Both quadratures are more accurate than sampling by orders of magnitude, with far fewer points.
 Sampling, however, works for any distribution that can be sampled, in any dimension.
@@ -88,6 +97,7 @@ Sampling, however, works for any distribution that can be sampled, in any dimens
 
 ```@docs
 GaussHermite
+DoubleExponential
 UnconstrainedLegendre
 GaussLaguerre
 GaussJacobi
@@ -140,7 +150,7 @@ extension adds support for its distribution types:
 - its univariate Gaussians, `NormalMeanVariance`, `NormalMeanPrecision` and
   `NormalWeightedMeanPrecision`, to [`GaussHermite`](@ref), [`Unscented`](@ref),
   [`GenUnscented`](@ref) and [`SphericalRadialCubature`](@ref);
-- `GammaShapeRate` to [`UnconstrainedLegendre`](@ref) and [`GaussLaguerre`](@ref).
+- `GammaShapeRate` to [`DoubleExponential`](@ref), [`UnconstrainedLegendre`](@ref) and [`GaussLaguerre`](@ref).
 
 Its multivariate Gaussians are subtypes of Distributions' `AbstractMvNormal`, which the package
 supports without the extension. With the extension, [`EADefault`](@ref) handles the distributions

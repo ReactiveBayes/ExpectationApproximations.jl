@@ -30,7 +30,7 @@ using Random: AbstractRNG
 using StatsFuns: log1pexp, log2π, logistic, logit
 
 @compat public gausshermite, gausslaguerre, gaussjacobi, gausslegendre
-@compat public GaussHermite, GaussLaguerre, GaussJacobi, UnconstrainedLegendre, QuantileLegendre, ExactSum, MonteCarlo, EADefault, register_backends!
+@compat public GaussHermite, GaussLaguerre, GaussJacobi, DoubleExponential, UnconstrainedLegendre, QuantileLegendre, ExactSum, MonteCarlo, EADefault, register_backends!
 @compat public Unscented, SigmaPointSet, GenUnscented, SphericalRadialCubature, SNIS, effective_sample_size
 @compat public mean_cov, mean_cov_cross, tilted_mean_cov, laplace, gaussian_variational, moment_matching, linearize
 @compat public Domain, RealLine, Positive, UnitInterval, LowerBounded, UpperBounded, Bounded, Simplex, Componentwise
@@ -40,6 +40,7 @@ using StatsFuns: log1pexp, log2π, logistic, logit
 include("rules/golubwelsch.jl")
 include("backends/gausshermite.jl")
 include("backends/orthogonal.jl")
+include("backends/doubleexponential.jl")
 include("backends/unconstrained.jl")
 include("backends/exactsum.jl")
 include("backends/montecarlo.jl")

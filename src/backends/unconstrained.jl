@@ -3,10 +3,12 @@
 
 Composite Gauss–Legendre quadrature in the unconstrained coordinate of a distribution's domain:
 `u = log x` for a positive variable and `u = logit x` for one on the unit interval (see
-[`Domain`](@ref)). It is the rule for `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`,
-`Weibull` and `Beta` distributions in [`EADefault`](@ref), because the integrands of inference
-are rarely smooth in `x` at the boundary: `log x`, `log(1 - x)` and the log-density of a Poisson
-or a Bernoulli observation are singular at `0` or `1`, but smooth in `u`.
+[`Domain`](@ref)). It is the rule for `Beta` distributions in [`EADefault`](@ref), which sends
+`Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma` and `Weibull` distributions to
+[`DoubleExponential`](@ref); for those it takes more points, and its panel boundary at the mode
+resolves a kink there. A rule in `u` suits the integrands of inference,
+which are rarely smooth in `x` at the boundary: `log x`, `log(1 - x)` and the log-density of a
+Poisson or a Bernoulli observation are singular at `0` or `1`, but smooth in `u`.
 
 The density of `u` is unimodal for these families. The rule finds its mode, then splits the
 `u` axis into panels, with boundaries where the log-density has fallen by 1, 3, 7, 13, 21, 31 and
@@ -61,22 +63,141 @@ const UnconstrainedFamily = Union{Gamma, Exponential, Chisq, Erlang, InverseGamm
 
 BayesBase.supports_expectation(::UnconstrainedLegendre, ::Type, ::Type{<:UnconstrainedFamily}) = true
 
-# A Gamma through the rule of its standard form, `v = log(x / θ)`, so that a dual scale passes
-# through the points
+# A Gamma through the rule of its standard form, `v = log(x / θ)`, with analytic drop boundaries
+# in `t = v - log(a)` (avoiding `panel_rule`'s 14 bisections) and zero-allocation direct expectation.
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Gamma)
     a, θ = params(q)
     return gamma_points(rule, shapevalue(a), θ)
 end
+function BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Gamma) where {F}
+    a, θ = params(q)
+    return gamma_expectation(rule, f, shapevalue(a), θ)
+end
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Exponential) = gamma_points(rule, 1.0, scale(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Exponential) where {F} = gamma_expectation(rule, f, 1.0, scale(q))
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Chisq) = gamma_points(rule, shapevalue(q.ν / 2), 2.0)
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Chisq) where {F} = gamma_expectation(rule, f, shapevalue(q.ν / 2), 2.0)
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Erlang) = gamma_points(rule, Float64(shape(q)), scale(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Erlang) where {F} = gamma_expectation(rule, f, Float64(shape(q)), scale(q))
+
+# Positive roots of `exp(t) - 1 - t = y` (right) and `exp(-r) - 1 + r = y` (left), by Halley's method
+@inline function gamma_drop_right(y::Float64)
+    t = y < 1.0 ? sqrt(2.0 * y) : log1p(y + log1p(y))
+    for _ in 1:8
+        fp = expm1(t)
+        f = fp - t - y
+        step = f / (fp - 0.5 * (fp + 1.0) * f / fp)
+        t -= step
+        abs(step) <= 1.0e-14 * (1.0 + t) && break
+    end
+    return t
+end
+
+@inline function gamma_drop_left(y::Float64)
+    y >= 40.0 && return y + 1.0
+    r = y < 1.0 ? sqrt(2.0 * y) : y + 1.0 - exp(-(y + 1.0))
+    for _ in 1:8
+        emr = exp(-r)
+        fp = -expm1(-r)
+        f = r - fp - y
+        step = f / (fp - 0.5 * emr * f / fp)
+        r -= step
+        abs(step) <= 1.0e-14 * (1.0 + r) && break
+    end
+    return r
+end
+
+# The panel boundaries of a Gamma in `t = log(x / (a θ))`, where its log-density has fallen by
+# `a (expm1(t) - t)` from the mode at `t = 0`: those of `panel_rule`, in closed form. They are the
+# points where it has fallen by each of `PANEL_DROPS` on either side, the mode, and the points at
+# `PANEL_DISTANCES` from the mode inside the outermost ones; a distance beyond those is replaced
+# by the outermost boundary on its side, where it adds no panel. They are not sorted:
+# `next_boundary` walks them in order, from the first, the lowest, to the last, the highest.
+function gamma_boundaries(a::Float64)
+    inva = inv(a)
+    left = map(d -> gamma_drop_left(d * inva), PANEL_DROPS)
+    right = map(d -> gamma_drop_right(d * inva), PANEL_DROPS)
+    lmax, rmax = last(left), last(right)
+    return (
+        reverse(map(-, left))..., map(d -> -min(d, lmax), PANEL_DISTANCES)..., 0.0,
+        map(d -> min(d, rmax), PANEL_DISTANCES)..., right...,
+    )
+end
+
+@inline function next_boundary(bounds::NTuple{N, Float64}, b::Float64) where {N}
+    next = Inf
+    for x in bounds
+        if b < x < next
+            next = x
+        end
+    end
+    return next
+end
+
+# The `k`-th node of the panel `[lo, hi]` in `t`, and its weight before normalisation
+@inline function gamma_node(rule::UnconstrainedLegendre, a::Float64, lo::Float64, hi::Float64, k::Int)
+    half, middle = (hi - lo) / 2, (hi + lo) / 2
+    t = @inbounds middle + half * rule.nodes[k]
+    return t, @inbounds(rule.weights[k]) * half * exp(a * (t - expm1(t)))
+end
 
 function gamma_points(rule::UnconstrainedLegendre, a::Float64, θ)
-    us, weights = panel_rule(rule, v -> a * v - exp(v), log(a))
-    lower, upper = log(floatmin(Float64)), log(floatmax(Float64))
-    logθ = log(ForwardDiff.value(θ))
-    points = [θ * exp(clamp(v, lower - logθ, upper - logθ)) for v in us]
+    check_shape_scale(:Gamma, a, θ)
+    bounds = gamma_boundaries(a)
+    n = length(rule)
+    npanels, lo = 0, first(bounds)
+    while lo < last(bounds)
+        npanels, lo = npanels + 1, next_boundary(bounds, lo)
+    end
+    points = Vector{typeof(θ * 1.0)}(undef, npanels * n)
+    weights = Vector{Float64}(undef, npanels * n)
+    loga = log(a)
+    wsum = 0.0
+    i, lo = 0, first(bounds)
+    while lo < last(bounds)
+        hi = next_boundary(bounds, lo)
+        @inbounds for k in 1:n
+            t, wk = gamma_node(rule, a, lo, hi, k)
+            wsum += wk
+            i += 1
+            points[i] = positive_point(θ, loga + t)
+            weights[i] = wk
+        end
+        lo = hi
+    end
+    weights .*= inv(wsum)
     return ExpectationPointSet(points, weights)
+end
+
+# The expectation over `gamma_points`, summed in the same order, without allocating
+function gamma_expectation(rule::UnconstrainedLegendre, f::F, a::Float64, θ) where {F}
+    check_shape_scale(:Gamma, a, θ)
+    bounds = gamma_boundaries(a)
+    n = length(rule)
+    wsum, lo = 0.0, first(bounds)
+    while lo < last(bounds)
+        hi = next_boundary(bounds, lo)
+        for k in 1:n
+            wsum += gamma_node(rule, a, lo, hi, k)[2]
+        end
+        lo = hi
+    end
+    invsum = inv(wsum)
+    loga = log(a)
+    # The first term sets the type of the sum, so that dual numbers and vectors pass through
+    lo = first(bounds)
+    t, wk = gamma_node(rule, a, lo, next_boundary(bounds, lo), 1)
+    result = (wk * invsum) * f(positive_point(θ, loga + t))
+    first_k = 2
+    while lo < last(bounds)
+        hi = next_boundary(bounds, lo)
+        for k in first_k:n
+            t, wk = gamma_node(rule, a, lo, hi, k)
+            result += (wk * invsum) * f(positive_point(θ, loga + t))
+        end
+        first_k, lo = 1, hi
+    end
+    return result
 end
 
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Beta)
@@ -85,6 +206,12 @@ function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Beta)
     lower, upper = log(floatmin(Float64)), logit(prevfloat(1.0))
     return ExpectationPointSet([logistic(clamp(u, lower, upper)) for u in us], weights)
 end
+
+# A Normal has mode `m`, symmetric drop boundaries `m ± s * √(2 * drop)`, and full real support.
+# Working in standard coordinates `z = (x - m) / s` avoids root-finding, halves the `exp` calls,
+# and lets dual numbers pass through both `m` and `s`.
+BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Normal) = normal_points(rule, mean(q), std(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Normal) where {F} = normal_expectation(rule, f, mean(q), std(q))
 
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::ContinuousUnivariateDistribution)
     D = something(domain(q), RealLine())
@@ -100,6 +227,127 @@ start_point(q) = quantile(q, 0.5)
 
 const PANEL_DROPS = (1.0, 3.0, 7.0, 13.0, 21.0, 31.0, 43.0)
 const PANEL_DISTANCES = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
+const NORMAL_DROP_Z = map(d -> sqrt(2 * d), PANEL_DROPS)
+
+@inline function next_normal_boundary(inv_s::Float64, i::Int, j::Int)
+    zmax = last(NORMAL_DROP_Z)
+    zd = @inbounds NORMAL_DROP_Z[i]
+    zu = j <= length(PANEL_DISTANCES) ? (@inbounds PANEL_DISTANCES[j] * inv_s) : Inf
+    if zu >= zmax
+        zu = Inf
+    end
+    if zd <= zu
+        b = zd
+        i += 1
+        if zu == b
+            j += 1
+        end
+    else
+        b = zu
+        j += 1
+    end
+    return b, i, j
+end
+
+function check_normal_params(m, s)
+    mv = Float64(ForwardDiff.value(m))
+    sv = Float64(ForwardDiff.value(s))
+    (isfinite(mv) && isfinite(sv) && sv > 0) ||
+        throw(ArgumentError("the log-density is not finite for Normal($mv, $sv)"))
+    return inv(sv)
+end
+
+function normal_points(rule::UnconstrainedLegendre, m, s)
+    inv_s = check_normal_params(m, s)
+    n = length(rule.nodes)
+    # Pass 1: count non-empty positive panels on [0, √86]
+    npanels = 0
+    a = 0.0
+    i, j = 1, 1
+    while i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+        if b > a
+            npanels += 1
+            a = b
+        end
+    end
+    half_total = npanels * n
+    total = 2 * half_total
+    T = typeof(m + s * 1.0)
+    points = Vector{T}(undef, total)
+    weights = Vector{Float64}(undef, total)
+    nodes, gl_weights = rule.nodes, rule.weights
+    # Pass 2: fill symmetric negative and positive panels in ascending order
+    half_sum = 0.0
+    panel = 0
+    a = 0.0
+    i, j = 1, 1
+    while i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+        if b > a
+            half = (b - a) / 2
+            middle = (b + a) / 2
+            pos_base = half_total + panel * n
+            neg_base = half_total - panel * n
+            @inbounds for k in 1:n
+                z = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(-0.5 * z * z)
+                half_sum += wt
+                points[pos_base + k] = m + s * z
+                weights[pos_base + k] = wt
+                points[neg_base - k + 1] = m - s * z
+                weights[neg_base - k + 1] = wt
+            end
+            panel += 1
+            a = b
+        end
+    end
+    inv_sum = inv(2 * half_sum)
+    @inbounds for k in 1:total
+        weights[k] *= inv_sum
+    end
+    return ExpectationPointSet(points, weights)
+end
+
+function normal_expectation(rule::UnconstrainedLegendre, f::F, m, s) where {F}
+    inv_s = check_normal_params(m, s)
+    nodes, gl_weights = rule.nodes, rule.weights
+    n = length(nodes)
+    a = 0.0
+    i, j = 1, 1
+    b, i, j = next_normal_boundary(inv_s, i, j)
+    while b <= a && i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+    end
+    half = (b - a) / 2
+    middle = (b + a) / 2
+    z1 = @inbounds middle + half * nodes[1]
+    wt1 = @inbounds gl_weights[1] * half * exp(-0.5 * z1 * z1)
+    num = wt1 * (f(m - s * z1) + f(m + s * z1))
+    half_sum = wt1
+    @inbounds for k in 2:n
+        z = middle + half * nodes[k]
+        wt = gl_weights[k] * half * exp(-0.5 * z * z)
+        half_sum += wt
+        num += wt * (f(m - s * z) + f(m + s * z))
+    end
+    a = b
+    while i <= length(NORMAL_DROP_Z)
+        b, i, j = next_normal_boundary(inv_s, i, j)
+        if b > a
+            half = (b - a) / 2
+            middle = (b + a) / 2
+            @inbounds for k in 1:n
+                z = middle + half * nodes[k]
+                wt = gl_weights[k] * half * exp(-0.5 * z * z)
+                half_sum += wt
+                num += wt * (f(m - s * z) + f(m + s * z))
+            end
+            a = b
+        end
+    end
+    return num / (2 * half_sum)
+end
 
 # The points in `u` and their normalised weights, for the log-density `ℓ` with mode `m`
 function panel_rule(rule::UnconstrainedLegendre, ℓ::L, m::Real) where {L}

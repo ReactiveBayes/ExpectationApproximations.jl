@@ -6,6 +6,76 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+### Added
+
+- The keywords `rtol` and `refinements` of `DoubleExponential(n = 48; rtol = 1e-6, refinements = 2)`
+  (#68).
+
+### Changed
+
+- `DoubleExponential` halves its step in a direct `expectation` where the odd and the even nodes
+  disagree by more than `rtol E|f|`, from 48 points to 95 and then 189. Integrands that 48 points
+  resolve are evaluated 48 times and keep their values; steep sigmoids, soft steps and kinks,
+  which 1.1.0 resolved less finely than `UnconstrainedLegendre`, are now resolved more finely than
+  it, as are integrands concentrated far in a tail, such as `exp(-x)` under `Gamma(a, 1e6)`. A
+  prepared point set holds the `n` points, and `refinements = 0` gives the rule of 1.1.0. An entry
+  that is not finite at some node is not refined (#68,
+  ReactiveBayes/DeltaMessagePassingRules.jl#13).
+- `DoubleExponential` computes a node with three transcendental functions instead of five, keeps
+  the nodes of a direct `expectation` of at most 64 points on the stack instead of computing them
+  twice, and finds its endpoints in about half the iterations. The endpoints now sit where the
+  log-density has dropped by 42 to rounding, where they were up to `4e-2` short of it. That moves
+  expectations of smooth integrands at the level of rounding, and those of sharp integrands over
+  a prepared set of 48 points by up to `3e-5`, well within their error (#68).
+
+## [1.1.1] - 2026-12-07
+
+### Fixed
+
+- `register_backends!` registers `UnconstrainedLegendre` at the given priority again, and
+  `DoubleExponential` 1 above it, so that `DoubleExponential` is still chosen for its families. In
+  1.1.0, `UnconstrainedLegendre` was registered 10 below, and its negative priority marked it as a
+  last resort for the families it is the rule for, such as `Beta`, `LogNormal` and the
+  logit-normal and log-normal beliefs of RxInfer's `fallback = LocalLaplace()`, which RxInfer then
+  reported as a `:last_resort_expectation` note. The backends chosen are those of 1.1.0.
+
+## [1.1.0] - 2026-12-07
+
+### Added
+
+- `DoubleExponential(n = 48)`, mixed double-exponential (Mori–Sugihara) quadrature in `log x` for
+  `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull` and, with ExponentialFamily,
+  `GammaShapeRate`, with a direct `expectation` that does not allocate (#65).
+
+### Changed
+
+- `EADefault` and `register_backends!` send those families to `DoubleExponential` instead of
+  `UnconstrainedLegendre`, which remains the rule for `Beta`; `register_backends!` registers
+  `UnconstrainedLegendre` 10 below the given priority. Expectations of smooth integrands under
+  these families change at the level of rounding, while integrands that change over a fraction of
+  a standard deviation are resolved less finely by the 48 points than by the 112 to 184 of
+  `UnconstrainedLegendre` (#65).
+- `UnconstrainedLegendre` places the panels of a Gamma in closed form, and its direct
+  `expectation` under a Gamma does not allocate. Points of a Gamma that would round to zero or
+  overflow are clamped to the positive normal `Float64` numbers (#65).
+
+## [1.0.1] - 2026-12-06
+
+### Changed
+
+- Add closed-form `Normal` and `ExponentialFamily` univariate-Gaussian fast paths for
+  `UnconstrainedLegendre` (`prepare_expectation` and zero-allocation `expectation`), replacing
+  generic numerical root-finding with symmetric analytical panel boundaries in standard
+  coordinates and supporting `ForwardDiff` dual numbers through both `mean` and `std` (#64).
+- Add direct zero-allocation `expectation(::GaussHermite, f, q)` methods for `Normal`,
+  `LogNormal`, `LogitNormal`, and `ExponentialFamily` univariate Gaussians, avoiding
+  `ExpectationPointSet` heap allocations (#64).
+- Add `Normal` fast-path benchmarks to the `PkgBenchmark` suite (#64).
+
+## [1.0.0] - 2026-11-30
+
 ExpectationApproximations 1.0 is a rewrite. It implements numerical backends for the expectation
 protocol of BayesBase 1.7, and Gaussian approximations of a density.
 
@@ -92,4 +162,9 @@ protocol of BayesBase 1.7, and Gaussian approximations of a density.
   constrained unscented transform, and with them the dependencies on AdvancedHMC, Optim,
   Optimisers, TensorOperations, FastGaussQuadrature and others.
 
-[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/commits/main
+[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.1...v1.2.0
+[1.1.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/releases/tag/v1.0.0

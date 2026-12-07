@@ -1,10 +1,16 @@
-@testitem "ExponentialFamily: the univariate Gaussians through GaussHermite" tags = [:extensions] setup = [EAHelpers] begin
+@testitem "ExponentialFamily: the univariate Gaussians through GaussHermite and UnconstrainedLegendre" tags = [:extensions, :alloc] setup = [EAHelpers] begin
     using ExponentialFamily
     μ, σ = 0.5, 1.5
+    ul = EA.UnconstrainedLegendre()
     for q in (NormalMeanVariance(μ, σ^2), NormalMeanPrecision(μ, 1 / σ^2), NormalWeightedMeanPrecision(μ / σ^2, 1 / σ^2))
         @test P.supports_expectation(EA.GaussHermite(3), Any, typeof(q)) === true
+        @test P.supports_expectation(ul, Any, typeof(q)) === false
         @test P.expectation(EA.GaussHermite(3), x -> x^4, q) ≈ μ^4 + 6μ^2 * σ^2 + 3σ^4
+        @test P.expectation(ul, x -> x^4, q) ≈ μ^4 + 6μ^2 * σ^2 + 3σ^4 rtol = 1.0e-12
+        @test P.expectation(P.prepare_expectation(ul, q), x -> x^4) ≈ μ^4 + 6μ^2 * σ^2 + 3σ^4 rtol = 1.0e-12
         @test allocations(P.expectation, P.prepare_expectation(EA.GaussHermite(8), q), sin) == 0
+        @test allocations(P.expectation, EA.GaussHermite(8), sin, q) == 0
+        @test allocations(P.expectation, ul, sin, q) == 0
     end
 end
 
