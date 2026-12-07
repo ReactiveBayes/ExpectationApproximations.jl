@@ -5,8 +5,8 @@ Composite Gauss–Legendre quadrature in the unconstrained coordinate of a distr
 `u = log x` for a positive variable and `u = logit x` for one on the unit interval (see
 [`Domain`](@ref)). It is the rule for `Beta` distributions in [`EADefault`](@ref), which sends
 `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma` and `Weibull` distributions to
-[`DoubleExponential`](@ref); for those it takes more points, which resolve integrands that change
-over a fraction of a standard deviation better. A rule in `u` suits the integrands of inference,
+[`DoubleExponential`](@ref); for those it takes more points, and its panel boundary at the mode
+resolves a kink there. A rule in `u` suits the integrands of inference,
 which are rarely smooth in `x` at the boundary: `log x`, `log(1 - x)` and the log-density of a
 Poisson or a Bernoulli observation are singular at `0` or `1`, but smooth in `u`.
 

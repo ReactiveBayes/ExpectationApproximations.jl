@@ -3,7 +3,7 @@
 
 The default backend: a router that sends each distribution to the rule made for its family, with
 `n` points per dimension for a Gaussian and for the quantile rule. The double-exponential rule
-keeps its own default of 48 points, and the composite rule in unconstrained coordinates keeps 8
+keeps its own default of 48 points, refined where the integrand needs it, and the composite rule in unconstrained coordinates keeps 8
 points per panel. It is
 
 ```julia

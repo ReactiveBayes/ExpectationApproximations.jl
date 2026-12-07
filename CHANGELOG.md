@@ -6,6 +6,20 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
 
 ## [Unreleased]
 
+### Changed
+
+- `DoubleExponential(n = 48; rtol = 1e-6, refinements = 2)` halves its step in a direct
+  `expectation` where the odd and the even nodes disagree by more than `rtol E|f|`, from 48 points
+  to 95 and then 189. Integrands that 48 points resolve are evaluated 48 times and keep their
+  values; steep sigmoids, soft steps and kinks, which 1.1.0 resolved less finely than
+  `UnconstrainedLegendre`, are now resolved more finely than it. A prepared point set holds the
+  `n` points, and `refinements = 0` gives the rule of 1.1.0 (#67).
+- `DoubleExponential` computes a node with three transcendental functions instead of five, keeps
+  the nodes of a direct `expectation` of at most 64 points on the stack instead of computing them
+  twice, and finds its endpoints in about half the iterations. The endpoints now sit where the
+  log-density has dropped by 42 to rounding, where they were up to `4e-2` short of it, which moves
+  expectations of smooth integrands at the level of rounding (#67).
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

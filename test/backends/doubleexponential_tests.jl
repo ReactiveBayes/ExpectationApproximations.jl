@@ -6,8 +6,16 @@
     @test hash(rule) == hash(EA.DoubleExponential(48))
     @test hash(rule) != hash(EA.DoubleExponential(32))
     @test sprint(show, rule) == "DoubleExponential(48)"
+    @test rule == EA.DoubleExponential(48; rtol = 1.0e-6, refinements = 2)
+    @test rule != EA.DoubleExponential(48; refinements = 0)
+    @test rule != EA.DoubleExponential(48; rtol = 1.0e-8)
+    @test hash(rule) != hash(EA.DoubleExponential(48; refinements = 0))
+    @test sprint(show, EA.DoubleExponential(32; rtol = 1.0e-8, refinements = 3)) == "DoubleExponential(32; rtol = 1.0e-8, refinements = 3)"
     @test_throws ArgumentError EA.DoubleExponential(0)
     @test_throws ArgumentError EA.DoubleExponential(1)
+    @test_throws ArgumentError EA.DoubleExponential(48; rtol = -1.0)
+    @test_throws ArgumentError EA.DoubleExponential(48; refinements = -1)
+    @test_throws ArgumentError EA.DoubleExponential(48; refinements = 17)
     @test EA.lambert_w0(0.0) == 0.0
     @test_throws ArgumentError EA.gamma_de_points(48, 0.0, 1.0)
     @test_throws ArgumentError EA.gamma_de_expectation(48, log, 1.0, 0.0)
@@ -74,6 +82,7 @@ end
         @test sum(prepared.weights) ≈ 1
         @test P.expectation(rule, log, q) == P.expectation(prepared, log)
         @test allocations(P.expectation, rule, log, q) == 0
+        @test P.expectation(EA.DoubleExponential(48; refinements = 0), log, q) == P.expectation(prepared, log)
     end
 
     # Full conformance suite on Gamma / Exponential boundary cases + moments + products
@@ -86,4 +95,82 @@ end
             EA.Testing.Case(Weibull(1.5, 2.0), identity, mean(Weibull(1.5, 2.0)))
         ]
     )
+end
+
+@testitem "DoubleExponential: the step is halved where the integrand needs it" tags = [:backends, :alloc] setup = [EAHelpers] begin
+    using Distributions, ForwardDiff, StaticArrays, SpecialFunctions
+    rule = EA.DoubleExponential()
+    fixed = EA.DoubleExponential(48; refinements = 0)
+    reference = EA.DoubleExponential(20001; refinements = 0)
+    counted(f, count) = x -> (count[] += 1; f(x))
+    evaluations(rule, f, q) = (count = Ref(0); P.expectation(rule, counted(f, count), q); count[])
+
+    for q in (Gamma(0.3, 2.0), Gamma(5.0, 1.0), Gamma(100.0, 4.0e-6), InverseGamma(3.0, 2.0), Weibull(1.5, 2.0))
+        m, s = mean(q), std(q)
+        sharp = x -> -log1p(exp(-30 * (x - m - 0.37s) / s))
+        mild = x -> -log1p(exp(-3 * (x - m) / s))
+        kink = x -> -abs(x - m - 0.37s) / s
+
+        # An integrand that 48 points resolve takes them only, and gets what the point set gives
+        prepared = P.prepare_expectation(rule, q)
+        for f in (log, identity, x -> logpdf(Poisson(x), 7))
+            @test evaluations(rule, f, q) == 48
+            @test P.expectation(rule, f, q) == P.expectation(prepared, f)
+        end
+
+        # A sharp one takes 95 or 189, and is far closer than the 48 points are
+        for (f, gain) in ((sharp, 100), (mild, 100), (kink, 3))
+            exact = P.expectation(reference, f, q)
+            refined = abs(P.expectation(rule, f, q) - exact)
+            @test evaluations(rule, f, q) in (95, 189)
+            @test refined * gain < abs(P.expectation(fixed, f, q) - exact)
+            @test evaluations(fixed, f, q) == 48
+            @test allocations(P.expectation, rule, f, q) == 0
+        end
+        @test evaluations(rule, sharp, q) == 189
+        @test P.expectation(rule, sharp, q) ≈ P.expectation(reference, sharp, q) rtol = 1.0e-4
+        @test P.expectation(rule, mild, q) ≈ P.expectation(reference, mild, q) rtol = 1.0e-9
+
+        # More refinements and a tighter tolerance take more points, a looser one fewer
+        @test evaluations(EA.DoubleExponential(48; refinements = 3), sharp, q) == 377
+        @test evaluations(EA.DoubleExponential(48; refinements = 1), sharp, q) == 95
+        @test evaluations(EA.DoubleExponential(48; rtol = 0.0), log, q) in (95, 189)
+        @test evaluations(EA.DoubleExponential(48; rtol = 1.0), sharp, q) == 48
+        @test evaluations(EA.DoubleExponential(9; refinements = 1), sharp, q) == 17
+        @test P.expectation(EA.DoubleExponential(48; refinements = 3), sharp, q) ≈ P.expectation(reference, sharp, q) rtol = 1.0e-6
+
+        # A rule of more than 64 points computes its nodes as it goes, to the same effect
+        large = EA.DoubleExponential(96)
+        @test evaluations(large, log, q) == 96
+        @test P.expectation(large, log, q) == P.expectation(P.prepare_expectation(large, q), log)
+        @test evaluations(large, sharp, q) in (191, 381)
+        @test P.expectation(large, sharp, q) ≈ P.expectation(reference, sharp, q) rtol = 1.0e-4
+        @test allocations(P.expectation, large, sharp, q) == 0
+    end
+
+    let q = Gamma(5.0, 1.0)
+        # Each entry of an array is judged on its own scale: a small entry is refined beside a large one
+        m, s = mean(q), std(q)
+        sharp = x -> -log1p(exp(-30 * (x - m - 0.37s) / s))
+        static = x -> SVector(1.0e8, 1.0e-8 * sharp(x), log(x), x - m)
+        @test evaluations(rule, static, q) == 189
+        @test P.expectation(rule, static, q)[2] ≈ 1.0e-8 * P.expectation(rule, sharp, q) rtol = 1.0e-12
+        @test P.expectation(rule, static, q)[3] ≈ digamma(5.0) rtol = 1.0e-12
+        @test abs(P.expectation(rule, static, q)[4]) < 1.0e-12
+        @test allocations(P.expectation, rule, static, q) == 0
+        @test evaluations(rule, x -> SVector(1.0, log(x), x - m), q) == 48
+        @test evaluations(rule, x -> [1.0, sharp(x)], q) == 189
+        @test P.expectation(rule, x -> [1.0, sharp(x)], q) ≈ [1.0, P.expectation(rule, sharp, q)]
+        @test P.expectation(rule, x -> 0.0, q) == 0.0
+        @test evaluations(rule, x -> 0.0, q) == 48
+
+        # Convergence is judged on the value of a dual number, and the derivative comes with it
+        scale_derivative = ForwardDiff.derivative(θ -> P.expectation(rule, sharp, Gamma(5.0, θ)), 1.0)
+        @test scale_derivative ≈ ForwardDiff.derivative(θ -> P.expectation(reference, sharp, Gamma(5.0, θ)), 1.0) rtol = 1.0e-3
+        @test ForwardDiff.derivative(c -> P.expectation(rule, x -> c * sharp(x), q), 2.0) ≈ P.expectation(rule, sharp, q)
+
+        # A value without a size, such as a complex number, is summed over the 48 points
+        @test evaluations(rule, x -> complex(sharp(x)), q) == 48
+        @test P.expectation(rule, x -> complex(sharp(x)), q) ≈ P.expectation(fixed, sharp, q)
+    end
 end

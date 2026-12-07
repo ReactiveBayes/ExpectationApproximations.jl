@@ -22,7 +22,7 @@ nothing # hide
 | Backend | Distributions | Points | Exact for | Label |
 |:--------|:--------------|:-------|:----------|:------|
 | [`GaussHermite`](@ref)`(n)` | `Normal`, `MvNormal`, `LogNormal`, `LogitNormal`, [`TransformedGaussian`](@ref) | ``n^d``, at most 10 000 | polynomials of degree ``\le 2n - 1`` in the Gaussian variable | none |
-| [`DoubleExponential`](@ref)`(n)` | `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull` | ``n`` (default 48) | nothing, but super-exponentially accurate for integrands singular at zero | none |
+| [`DoubleExponential`](@ref)`(n)` | `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull` | ``n`` (default 48), up to ``4n - 3`` where the integrand is sharp | nothing, but super-exponentially accurate for integrands singular at zero | none |
 | [`UnconstrainedLegendre`](@ref)`(n)` | `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull`, `Beta` | about ``14n`` to ``26n`` | nothing, but accurate for integrands singular at the boundary | none |
 | [`GaussLaguerre`](@ref)`(n)` | `Gamma`, `Exponential`, any shape | ``n`` | polynomials of degree ``\le 2n - 1`` | none |
 | [`GaussJacobi`](@ref)`(n)` | `Beta` | ``n`` | polynomials of degree ``\le 2n - 1`` | none |
@@ -80,9 +80,11 @@ double-exponential coordinate ``v(u) = \log a + u - e^{-u}/a`` (Takahasi & Mori,
 1997; Mori & Sugihara, 2001; Trefethen & Weideman, 2014), both tails decay double-exponentially
 while ``\log x`` stays smooth, so [`DoubleExponential`](@ref) — the rule of [`EADefault`](@ref)
 for Gamma-family distributions — reaches machine precision in 48 points, where
-[`UnconstrainedLegendre`](@ref) takes 112 to 184. The latter remains the rule for `Beta`, and is
-available explicitly for integrands that change over a fraction of a standard deviation, which its
-panels resolve better. Such integrands are the
+[`UnconstrainedLegendre`](@ref) takes 112 to 184. The latter remains the rule for `Beta`. An
+integrand that changes over a fraction of a standard deviation, such as a steep sigmoid, needs
+more points than 48: a direct expectation compares the odd nodes with the even ones, and halves
+the step, to 95 and then 189 points, while they disagree by more than `rtol`. Integrands singular
+at the boundary are the
 usual ones in inference: the expected logarithm of a rate or a probability, and the log-density of
 a count or a binary observation. Where a closed form exists, it is still the better choice: a
 router can put a closed-form backend first, and an integrand that has a closed form is then not
