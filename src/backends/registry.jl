@@ -10,10 +10,13 @@ registered by another package is chosen before them where it is exact for the in
 distribution, or where it has a higher priority. A model that specifies no backend, such as one
 run with RxInfer's `fallback = LocalLaplace()`, finds one this way.
 
-No two of these rules cover the same family, so the choice among them never depends on the order
-in which backends are registered or on their names. `QuantileLegendre`, which supports any
-continuous univariate distribution with a quantile function, is registered with a priority 100
-below the others, so that it is chosen only where no other rule applies.
+`DoubleExponential`, whose families `UnconstrainedLegendre` also supports, is registered with a
+priority 1 above the others, so that it is chosen for them; otherwise no two of these rules cover
+the same family, so the choice among them never depends on the order in which backends are
+registered or on their names. `QuantileLegendre`, which supports any continuous univariate
+distribution with a quantile function, is registered with a priority 100 below the others, so that
+it is chosen only where no other rule applies. It is the only one with a negative priority, which
+BayesBase reads as a last resort.
 [`GaussLaguerre`](@ref) and [`GaussJacobi`](@ref) are not registered. The stochastic
 backends, `MonteCarlo` and `SNIS`, are not registered: they need a random number generator, and
 the automatic choice is kept deterministic.
@@ -23,10 +26,10 @@ are passed on to `BayesBase.register_expectation_backend!`; for example, `regist
 another `BayesBase.ExpectationBackendRegistry`.
 """
 function register_backends!(; priority::Integer = 0, kwargs...)
-    for backend in (ExactSum(), GaussHermite(16), DoubleExponential(48))
+    for backend in (ExactSum(), GaussHermite(16), UnconstrainedLegendre(8))
         BayesBase.register_expectation_backend!(backend; priority, kwargs...)
     end
-    BayesBase.register_expectation_backend!(UnconstrainedLegendre(8); priority = priority - 10, kwargs...)
+    BayesBase.register_expectation_backend!(DoubleExponential(48); priority = priority + 1, kwargs...)
     return BayesBase.register_expectation_backend!(QuantileLegendre(16); priority = priority - 100, kwargs...)
 end
 
