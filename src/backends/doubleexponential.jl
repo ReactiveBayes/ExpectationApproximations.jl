@@ -32,8 +32,9 @@ expectations estimates the error of either. While it exceeds `rtol E|f|`, in any
 array, the midpoints of the nodes are added, which halves the step and keeps every value of the
 integrand computed so far: `n = 48` points become 95, then 189 (Bailey, Jeyabalan & Li, 2005).
 An integrand that the `n` points resolve is evaluated `n` times and gets exactly the sum over the
-prepared points. Convergence is judged on the values of dual numbers, and a value that is neither
-real nor an array of reals is not refined.
+prepared points. Convergence is judged on the values of dual numbers. A value that is neither
+real nor an array of reals is not refined, and neither is an entry that is not finite at some
+node, which no step would make finite.
 
 For the covariances of `log(logistic(k (x - c) / σ))` with `log x` and `x`, with `k` of 10 and 30
 and `c` within two standard deviations of the mean, the 48 points alone have a median relative
@@ -81,7 +82,8 @@ struct DoubleExponential
         n >= 2 || throw(ArgumentError("DoubleExponential needs at least 2 points, got $n"))
         rtol >= 0 || throw(ArgumentError("DoubleExponential needs a non-negative rtol, got $rtol"))
         0 <= refinements <= 16 || throw(ArgumentError("DoubleExponential takes between 0 and 16 refinements, got $refinements"))
-        return new(Int(n), Float64(rtol), Int(refinements))
+        # `abs` turns `-0.0` into `0.0`, which `==` equates with it, so that `hash` agrees
+        return new(Int(n), abs(Float64(rtol)), Int(refinements))
     end
 end
 
@@ -317,14 +319,22 @@ end
     return nodes.point(vs, evs), w
 end
 
-# The nodes of a rule of at most `DE_STORED` points, computed once and kept on the stack: a
-# direct expectation needs the sum of the weights before the first term
+# The `n` nodes of a direct expectation, which needs the sum of their weights before the first
+# term: kept on the stack when there are at most `DE_STORED` of them, so that each is computed
+# once, and computed again from `nodes` otherwise. Both are of one type, so that an integrand
+# compiles one sum.
 const DE_STORED = 64
-struct DEStoredNodes
+struct DEFirstNodes{P}
+    nodes::DENodes{P}
+    stored::Bool
     values::NTuple{DE_STORED, Tuple{Float64, Float64}}
 end
-DEStoredNodes(nodes::DENodes) = DEStoredNodes(ntuple(k -> k <= nodes.n ? de_node(nodes, k) : (0.0, 0.0), Val(DE_STORED)))
-@inline de_node(stored::DEStoredNodes, k::Int) = @inbounds stored.values[k]
+function DEFirstNodes(nodes::DENodes{P}) where {P}
+    stored = nodes.n <= DE_STORED
+    values = ntuple(k -> stored && k <= nodes.n ? de_node(nodes, k) : (0.0, 0.0), Val(DE_STORED))
+    return DEFirstNodes{P}(nodes, stored, values)
+end
+@inline de_node(first::DEFirstNodes, k::Int) = first.stored ? (@inbounds first.values[k]) : de_node(first.nodes, k)
 
 function de_points(n::Int, a::Float64, θ, point::P, descending::Bool) where {P}
     nodes = DENodes(n, a, point, descending)
@@ -345,31 +355,11 @@ function de_points(n::Int, a::Float64, θ, point::P, descending::Bool) where {P}
 end
 
 # The direct expectation: over `de_points`, summed in the same order, without allocating. With
-# refinements, the step is halved where the integrand needs it.
-function de_expectation(n::Int, f::F, a::Float64, θ, point::P, descending::Bool) where {F, P}
-    nodes = DENodes(n, a, point, descending)
-    return n <= DE_STORED ? de_sum(DEStoredNodes(nodes), n, f, θ) : de_sum(nodes, n, f, θ)
-end
+# refinements, the step is halved where the integrand needs it; `n` points are the rule without.
+de_expectation(n::Int, f::F, a::Float64, θ, point::P, descending::Bool) where {F, P} =
+    de_expectation(DoubleExponential(n; refinements = 0), f, a, θ, point, descending)
 function de_expectation(rule::DoubleExponential, f::F, a::Float64, θ, point::P, descending::Bool) where {F, P}
-    rule.refinements == 0 && return de_expectation(rule.n, f, a, θ, point, descending)
-    nodes = DENodes(rule.n, a, point, descending)
-    return rule.n <= DE_STORED ? de_refined_sum(DEStoredNodes(nodes), nodes, rule, f, θ) : de_refined_sum(nodes, nodes, rule, f, θ)
-end
-
-function de_sum(nodes, n::Int, f::F, θ) where {F}
-    wsum = 0.0
-    for k in 1:n
-        wsum += de_node(nodes, k)[2]
-    end
-    invsum = inv(wsum)
-    # The first term sets the type of the sum, so that dual numbers and vectors pass through
-    y, wk = de_node(nodes, 1)
-    result = (wk * invsum) * f(positive_scaled(θ, y))
-    for k in 2:n
-        y, wk = de_node(nodes, k)
-        result += (wk * invsum) * f(positive_scaled(θ, y))
-    end
-    return result
+    return de_refined_sum(DEFirstNodes(DENodes(rule.n, a, point, descending)), rule, f, θ)
 end
 
 # The size of a value of the integrand, by which convergence is judged: of each entry of an array
@@ -389,11 +379,12 @@ de_magnitude(x) = nothing
 # Two interlaced trapezoidal rules of step `2h`, with sums `SA` and `SB` of `w f` and `WA` and `WB`
 # of `w`, make the rule of step `h`. Half of their difference estimates the error of either, an
 # upper estimate of the error of their union: the rule is refined while that exceeds `rtol E|f|`
-# in some entry, where `N` is the sum of `w |f|` over both.
+# in some entry, where `N` is the sum of `w |f|` over both. An entry whose difference is not finite
+# holds a value that is not finite, which no step makes finite, and is left as it is.
 de_converged(SA, WA, SB, WB, ::Nothing, rtol) = true
 function de_converged(SA, WA, SB, WB, N, rtol)
     δ = de_magnitude(SA * inv(WA) - SB * inv(WB))
-    return all(δ .<= (2 * rtol / (WA + WB)) .* N)
+    return all(@. (δ <= (2 * rtol / (WA + WB)) * N) | !isfinite(δ))
 end
 
 # The sums of `w f`, `w |f|` and `w` over the midpoints of the `n` nodes of step `h`. The first
@@ -414,9 +405,10 @@ end
 
 # The expectation over `de_points`, summed in the same order, when its odd and its even nodes
 # agree: an integrand that the `n` points resolve gets exactly what the prepared point set gives.
-# Otherwise the midpoints are added, up to `rule.refinements` times. `first` holds the `n` nodes,
-# stored or not.
-function de_refined_sum(first, nodes::DENodes, rule::DoubleExponential, f::F, θ) where {F}
+# Otherwise the midpoints are added, up to `rule.refinements` times. The first term sets the types
+# of the sums, so that dual numbers and vectors pass through.
+function de_refined_sum(first::DEFirstNodes, rule::DoubleExponential, f::F, θ) where {F}
+    nodes = first.nodes
     n, h = nodes.n, nodes.h
     wsum = 0.0
     for k in 1:n
@@ -444,7 +436,7 @@ function de_refined_sum(first, nodes::DENodes, rule::DoubleExponential, f::F, θ
             WB += wk
         end
     end
-    de_converged(SA, WA, SB, WB, N, rule.rtol) && return result
+    (rule.refinements == 0 || de_converged(SA, WA, SB, WB, N, rule.rtol)) && return result
     for _ in 1:rule.refinements
         # the `n` nodes and their midpoints are the two halves of the rule of step `h / 2`
         SA, WA = SA + SB, WA + WB

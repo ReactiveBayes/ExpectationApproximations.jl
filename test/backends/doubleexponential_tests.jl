@@ -16,6 +16,9 @@
     @test_throws ArgumentError EA.DoubleExponential(48; rtol = -1.0)
     @test_throws ArgumentError EA.DoubleExponential(48; refinements = -1)
     @test_throws ArgumentError EA.DoubleExponential(48; refinements = 17)
+    @test_throws ArgumentError EA.DoubleExponential(48; rtol = NaN)
+    @test EA.DoubleExponential(48; rtol = -0.0) == EA.DoubleExponential(48; rtol = 0.0)
+    @test hash(EA.DoubleExponential(48; rtol = -0.0)) == hash(EA.DoubleExponential(48; rtol = 0.0))
     @test EA.lambert_w0(0.0) == 0.0
     @test_throws ArgumentError EA.gamma_de_points(48, 0.0, 1.0)
     @test_throws ArgumentError EA.gamma_de_expectation(48, log, 1.0, 0.0)
@@ -172,5 +175,15 @@ end
         # A value without a size, such as a complex number, is summed over the 48 points
         @test evaluations(rule, x -> complex(sharp(x)), q) == 48
         @test P.expectation(rule, x -> complex(sharp(x)), q) ≈ P.expectation(fixed, sharp, q)
+
+        # A value that is not finite at some node stays so however fine the step, and is not
+        # refined; beside it, a finite entry of an array is still judged on its own
+        @test isnan(P.expectation(rule, x -> x < 1 ? NaN : log(x), q))
+        @test evaluations(rule, x -> x < 1 ? NaN : log(x), q) == 48
+        @test P.expectation(rule, x -> x < 1 ? -Inf : log(x), q) == -Inf
+        @test evaluations(rule, x -> x < 1 ? -Inf : log(x), q) == 48
+        @test evaluations(rule, x -> SVector(x < 1 ? NaN : 1.0, sharp(x)), q) == 189
+        @test P.expectation(rule, x -> SVector(x < 1 ? NaN : 1.0, sharp(x)), q)[2] ≈ P.expectation(rule, sharp, q) rtol = 1.0e-14
+        @test allocations(P.expectation, rule, x -> SVector(x < 1 ? NaN : 1.0, sharp(x)), q) == 0
     end
 end
