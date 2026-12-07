@@ -3,10 +3,12 @@
 
 Composite Gauss–Legendre quadrature in the unconstrained coordinate of a distribution's domain:
 `u = log x` for a positive variable and `u = logit x` for one on the unit interval (see
-[`Domain`](@ref)). It is the rule for `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`,
-`Weibull` and `Beta` distributions in [`EADefault`](@ref), because the integrands of inference
-are rarely smooth in `x` at the boundary: `log x`, `log(1 - x)` and the log-density of a Poisson
-or a Bernoulli observation are singular at `0` or `1`, but smooth in `u`.
+[`Domain`](@ref)). It is the rule for `Beta` distributions in [`EADefault`](@ref), which sends
+`Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma` and `Weibull` distributions to
+[`DoubleExponential`](@ref); for those it takes more points, which resolve integrands that change
+over a fraction of a standard deviation better. A rule in `u` suits the integrands of inference,
+which are rarely smooth in `x` at the boundary: `log x`, `log(1 - x)` and the log-density of a
+Poisson or a Bernoulli observation are singular at `0` or `1`, but smooth in `u`.
 
 The density of `u` is unimodal for these families. The rule finds its mode, then splits the
 `u` axis into panels, with boundaries where the log-density has fallen by 1, 3, 7, 13, 21, 31 and
@@ -61,22 +63,141 @@ const UnconstrainedFamily = Union{Gamma, Exponential, Chisq, Erlang, InverseGamm
 
 BayesBase.supports_expectation(::UnconstrainedLegendre, ::Type, ::Type{<:UnconstrainedFamily}) = true
 
-# A Gamma through the rule of its standard form, `v = log(x / θ)`, so that a dual scale passes
-# through the points
+# A Gamma through the rule of its standard form, `v = log(x / θ)`, with analytic drop boundaries
+# in `t = v - log(a)` (avoiding `panel_rule`'s 14 bisections) and zero-allocation direct expectation.
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Gamma)
     a, θ = params(q)
     return gamma_points(rule, shapevalue(a), θ)
 end
+function BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Gamma) where {F}
+    a, θ = params(q)
+    return gamma_expectation(rule, f, shapevalue(a), θ)
+end
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Exponential) = gamma_points(rule, 1.0, scale(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Exponential) where {F} = gamma_expectation(rule, f, 1.0, scale(q))
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Chisq) = gamma_points(rule, shapevalue(q.ν / 2), 2.0)
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Chisq) where {F} = gamma_expectation(rule, f, shapevalue(q.ν / 2), 2.0)
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Erlang) = gamma_points(rule, Float64(shape(q)), scale(q))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::Erlang) where {F} = gamma_expectation(rule, f, Float64(shape(q)), scale(q))
+
+# Positive roots of `exp(t) - 1 - t = y` (right) and `exp(-r) - 1 + r = y` (left), by Halley's method
+@inline function gamma_drop_right(y::Float64)
+    t = y < 1.0 ? sqrt(2.0 * y) : log1p(y + log1p(y))
+    for _ in 1:8
+        fp = expm1(t)
+        f = fp - t - y
+        step = f / (fp - 0.5 * (fp + 1.0) * f / fp)
+        t -= step
+        abs(step) <= 1.0e-14 * (1.0 + t) && break
+    end
+    return t
+end
+
+@inline function gamma_drop_left(y::Float64)
+    y >= 40.0 && return y + 1.0
+    r = y < 1.0 ? sqrt(2.0 * y) : y + 1.0 - exp(-(y + 1.0))
+    for _ in 1:8
+        emr = exp(-r)
+        fp = -expm1(-r)
+        f = r - fp - y
+        step = f / (fp - 0.5 * emr * f / fp)
+        r -= step
+        abs(step) <= 1.0e-14 * (1.0 + r) && break
+    end
+    return r
+end
+
+# The panel boundaries of a Gamma in `t = log(x / (a θ))`, where its log-density has fallen by
+# `a (expm1(t) - t)` from the mode at `t = 0`: those of `panel_rule`, in closed form. They are the
+# points where it has fallen by each of `PANEL_DROPS` on either side, the mode, and the points at
+# `PANEL_DISTANCES` from the mode inside the outermost ones; a distance beyond those is replaced
+# by the outermost boundary on its side, where it adds no panel. They are not sorted:
+# `next_boundary` walks them in order, from the first, the lowest, to the last, the highest.
+function gamma_boundaries(a::Float64)
+    inva = inv(a)
+    left = map(d -> gamma_drop_left(d * inva), PANEL_DROPS)
+    right = map(d -> gamma_drop_right(d * inva), PANEL_DROPS)
+    lmax, rmax = last(left), last(right)
+    return (
+        reverse(map(-, left))..., map(d -> -min(d, lmax), PANEL_DISTANCES)..., 0.0,
+        map(d -> min(d, rmax), PANEL_DISTANCES)..., right...,
+    )
+end
+
+@inline function next_boundary(bounds::NTuple{N, Float64}, b::Float64) where {N}
+    next = Inf
+    for x in bounds
+        if b < x < next
+            next = x
+        end
+    end
+    return next
+end
+
+# The `k`-th node of the panel `[lo, hi]` in `t`, and its weight before normalisation
+@inline function gamma_node(rule::UnconstrainedLegendre, a::Float64, lo::Float64, hi::Float64, k::Int)
+    half, middle = (hi - lo) / 2, (hi + lo) / 2
+    t = @inbounds middle + half * rule.nodes[k]
+    return t, @inbounds(rule.weights[k]) * half * exp(a * (t - expm1(t)))
+end
 
 function gamma_points(rule::UnconstrainedLegendre, a::Float64, θ)
-    us, weights = panel_rule(rule, v -> a * v - exp(v), log(a))
-    lower, upper = log(floatmin(Float64)), log(floatmax(Float64))
-    logθ = log(ForwardDiff.value(θ))
-    points = [θ * exp(clamp(v, lower - logθ, upper - logθ)) for v in us]
+    check_shape_scale(:Gamma, a, θ)
+    bounds = gamma_boundaries(a)
+    n = length(rule)
+    npanels, lo = 0, first(bounds)
+    while lo < last(bounds)
+        npanels, lo = npanels + 1, next_boundary(bounds, lo)
+    end
+    points = Vector{typeof(θ * 1.0)}(undef, npanels * n)
+    weights = Vector{Float64}(undef, npanels * n)
+    loga = log(a)
+    wsum = 0.0
+    i, lo = 0, first(bounds)
+    while lo < last(bounds)
+        hi = next_boundary(bounds, lo)
+        @inbounds for k in 1:n
+            t, wk = gamma_node(rule, a, lo, hi, k)
+            wsum += wk
+            i += 1
+            points[i] = positive_point(θ, loga + t)
+            weights[i] = wk
+        end
+        lo = hi
+    end
+    weights .*= inv(wsum)
     return ExpectationPointSet(points, weights)
+end
+
+# The expectation over `gamma_points`, summed in the same order, without allocating
+function gamma_expectation(rule::UnconstrainedLegendre, f::F, a::Float64, θ) where {F}
+    check_shape_scale(:Gamma, a, θ)
+    bounds = gamma_boundaries(a)
+    n = length(rule)
+    wsum, lo = 0.0, first(bounds)
+    while lo < last(bounds)
+        hi = next_boundary(bounds, lo)
+        for k in 1:n
+            wsum += gamma_node(rule, a, lo, hi, k)[2]
+        end
+        lo = hi
+    end
+    invsum = inv(wsum)
+    loga = log(a)
+    # The first term sets the type of the sum, so that dual numbers and vectors pass through
+    lo = first(bounds)
+    t, wk = gamma_node(rule, a, lo, next_boundary(bounds, lo), 1)
+    result = (wk * invsum) * f(positive_point(θ, loga + t))
+    first_k = 2
+    while lo < last(bounds)
+        hi = next_boundary(bounds, lo)
+        for k in first_k:n
+            t, wk = gamma_node(rule, a, lo, hi, k)
+            result += (wk * invsum) * f(positive_point(θ, loga + t))
+        end
+        first_k, lo = 1, hi
+    end
+    return result
 end
 
 function BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::Beta)

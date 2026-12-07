@@ -23,9 +23,10 @@ are passed on to `BayesBase.register_expectation_backend!`; for example, `regist
 another `BayesBase.ExpectationBackendRegistry`.
 """
 function register_backends!(; priority::Integer = 0, kwargs...)
-    for backend in (ExactSum(), GaussHermite(16), UnconstrainedLegendre(8))
+    for backend in (ExactSum(), GaussHermite(16), DoubleExponential(48))
         BayesBase.register_expectation_backend!(backend; priority, kwargs...)
     end
+    BayesBase.register_expectation_backend!(UnconstrainedLegendre(8); priority = priority - 10, kwargs...)
     return BayesBase.register_expectation_backend!(QuantileLegendre(16); priority = priority - 100, kwargs...)
 end
 

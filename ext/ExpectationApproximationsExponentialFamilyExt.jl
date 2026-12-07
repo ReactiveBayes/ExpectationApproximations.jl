@@ -3,7 +3,7 @@
 # composite rule in `log x` and, chosen explicitly, Gauss–Laguerre. Its multivariate Gaussians are `AbstractMvNormal`s, which the core covers.
 module ExpectationApproximationsExponentialFamilyExt
 
-using ExpectationApproximations: ExpectationApproximations as EA, GaussHermite, GaussLaguerre, UnconstrainedLegendre, Unscented, GenUnscented,
+using ExpectationApproximations: ExpectationApproximations as EA, GaussHermite, GaussLaguerre, DoubleExponential, UnconstrainedLegendre, Unscented, GenUnscented,
     SphericalRadialCubature
 using ExponentialFamily: NormalMeanVariance, NormalMeanPrecision, NormalWeightedMeanPrecision, GammaShapeRate
 using BayesBase: BayesBase, ExpectationPointSet, mean, std, shape, rate
@@ -26,8 +26,13 @@ BayesBase.prepare_expectation(::GenUnscented, q::UnivariateGaussian) = EA.genera
 BayesBase.supports_expectation(::SphericalRadialCubature, ::Type, ::Type{<:UnivariateGaussian}) = true
 BayesBase.prepare_expectation(::SphericalRadialCubature, q::UnivariateGaussian) = EA.cubature_points(mean(q), std(q))
 
+BayesBase.supports_expectation(::DoubleExponential, ::Type, ::Type{<:GammaShapeRate}) = true
+BayesBase.prepare_expectation(rule::DoubleExponential, q::GammaShapeRate) = EA.gamma_de_points(rule.n, EA.shapevalue(shape(q)), inv(rate(q)))
+BayesBase.expectation(rule::DoubleExponential, f::F, q::GammaShapeRate) where {F} = EA.gamma_de_expectation(rule.n, f, EA.shapevalue(shape(q)), inv(rate(q)))
+
 BayesBase.supports_expectation(::UnconstrainedLegendre, ::Type, ::Type{<:GammaShapeRate}) = true
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::GammaShapeRate) = EA.gamma_points(rule, EA.shapevalue(shape(q)), inv(rate(q)))
+BayesBase.expectation(rule::UnconstrainedLegendre, f::F, q::GammaShapeRate) where {F} = EA.gamma_expectation(rule, f, EA.shapevalue(shape(q)), inv(rate(q)))
 
 BayesBase.supports_expectation(::GaussLaguerre, ::Type, ::Type{<:GammaShapeRate}) = true
 

@@ -6,7 +6,27 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
 
 ## [Unreleased]
 
-## [1.0.1]
+## [1.1.0] - 2026-12-07
+
+### Added
+
+- `DoubleExponential(n = 48)`, mixed double-exponential (Mori–Sugihara) quadrature in `log x` for
+  `Gamma`, `Exponential`, `Chisq`, `Erlang`, `InverseGamma`, `Weibull` and, with ExponentialFamily,
+  `GammaShapeRate`, with a direct `expectation` that does not allocate (#65).
+
+### Changed
+
+- `EADefault` and `register_backends!` send those families to `DoubleExponential` instead of
+  `UnconstrainedLegendre`, which remains the rule for `Beta`; `register_backends!` registers
+  `UnconstrainedLegendre` 10 below the given priority. Expectations of smooth integrands under
+  these families change at the level of rounding, while integrands that change over a fraction of
+  a standard deviation are resolved less finely by the 48 points than by the 112 to 184 of
+  `UnconstrainedLegendre` (#65).
+- `UnconstrainedLegendre` places the panels of a Gamma in closed form, and its direct
+  `expectation` under a Gamma does not allocate. Points of a Gamma that would round to zero or
+  overflow are clamped to the positive normal `Float64` numbers (#65).
+
+## [1.0.1] - 2026-12-06
 
 ### Changed
 
@@ -19,7 +39,7 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
   `ExpectationPointSet` heap allocations (#64).
 - Add `Normal` fast-path benchmarks to the `PkgBenchmark` suite (#64).
 
-## [1.0.0]
+## [1.0.0] - 2026-11-30
 
 ExpectationApproximations 1.0 is a rewrite. It implements numerical backends for the expectation
 protocol of BayesBase 1.7, and Gaussian approximations of a density.
@@ -107,6 +127,7 @@ protocol of BayesBase 1.7, and Gaussian approximations of a density.
   constrained unscented transform, and with them the dependencies on AdvancedHMC, Optim,
   Optimisers, TensorOperations, FastGaussQuadrature and others.
 
-[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/releases/tag/v1.0.0
