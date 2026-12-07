@@ -28,7 +28,7 @@ BayesBase.prepare_expectation(::SphericalRadialCubature, q::UnivariateGaussian) 
 
 BayesBase.supports_expectation(::DoubleExponential, ::Type, ::Type{<:GammaShapeRate}) = true
 BayesBase.prepare_expectation(rule::DoubleExponential, q::GammaShapeRate) = EA.gamma_de_points(rule.n, EA.shapevalue(shape(q)), inv(rate(q)))
-BayesBase.expectation(rule::DoubleExponential, f::F, q::GammaShapeRate) where {F} = EA.gamma_de_expectation(rule.n, f, EA.shapevalue(shape(q)), inv(rate(q)))
+BayesBase.expectation(rule::DoubleExponential, f::F, q::GammaShapeRate) where {F} = EA.gamma_de_expectation(rule, f, EA.shapevalue(shape(q)), inv(rate(q)))
 
 BayesBase.supports_expectation(::UnconstrainedLegendre, ::Type, ::Type{<:GammaShapeRate}) = true
 BayesBase.prepare_expectation(rule::UnconstrainedLegendre, q::GammaShapeRate) = EA.gamma_points(rule, EA.shapevalue(shape(q)), inv(rate(q)))

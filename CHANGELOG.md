@@ -6,6 +6,30 @@ All notable changes to ExpectationApproximations.jl are documented here. The for
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+### Added
+
+- The keywords `rtol` and `refinements` of `DoubleExponential(n = 48; rtol = 1e-6, refinements = 2)`
+  (#68).
+
+### Changed
+
+- `DoubleExponential` halves its step in a direct `expectation` where the odd and the even nodes
+  disagree by more than `rtol E|f|`, from 48 points to 95 and then 189. Integrands that 48 points
+  resolve are evaluated 48 times and keep their values; steep sigmoids, soft steps and kinks,
+  which 1.1.0 resolved less finely than `UnconstrainedLegendre`, are now resolved more finely than
+  it, as are integrands concentrated far in a tail, such as `exp(-x)` under `Gamma(a, 1e6)`. A
+  prepared point set holds the `n` points, and `refinements = 0` gives the rule of 1.1.0. An entry
+  that is not finite at some node is not refined (#68,
+  ReactiveBayes/DeltaMessagePassingRules.jl#13).
+- `DoubleExponential` computes a node with three transcendental functions instead of five, keeps
+  the nodes of a direct `expectation` of at most 64 points on the stack instead of computing them
+  twice, and finds its endpoints in about half the iterations. The endpoints now sit where the
+  log-density has dropped by 42 to rounding, where they were up to `4e-2` short of it. That moves
+  expectations of smooth integrands at the level of rounding, and those of sharp integrands over
+  a prepared set of 48 points by up to `3e-5`, well within their error (#68).
+
 ## [1.1.1] - 2026-12-07
 
 ### Fixed
@@ -138,7 +162,8 @@ protocol of BayesBase 1.7, and Gaussian approximations of a density.
   constrained unscented transform, and with them the dependencies on AdvancedHMC, Optim,
   Optimisers, TensorOperations, FastGaussQuadrature and others.
 
-[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/ReactiveBayes/ExpectationApproximations.jl/compare/v1.0.0...v1.0.1
