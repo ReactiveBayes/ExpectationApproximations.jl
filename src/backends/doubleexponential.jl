@@ -31,11 +31,13 @@ must be plain numbers.
 
 # References
 - Takahasi, H. & Mori, M. (1974). *Double Exponential Formulas for Numerical Integration*.
-  Publ. RIMS, Kyoto Univ., 9(3), 721–741.
+  Publ. RIMS, Kyoto Univ., 9(3), 721–741. doi:10.2977/prims/1195192451
+- Sugihara, M. (1997). *Optimality of the double exponential formula — functional analysis approach*.
+  Numerische Mathematik, 75(3), 379–395. doi:10.1007/s002110050244
 - Mori, M. & Sugihara, M. (2001). *The double-exponential transformation in numerical analysis*.
-  Journal of Computational and Applied Mathematics, 127(1–2), 287–296.
+  Journal of Computational and Applied Mathematics, 127(1–2), 287–296. doi:10.1016/S0377-0427(00)00501-X
 - Trefethen, L. N. & Weideman, J. A. C. (2014). *The Exponentially Convergent Trapezoidal Rule*.
-  SIAM Review, 56(3), 385–458.
+  SIAM Review, 56(3), 385–458. doi:10.1137/130932132
 
 ```jldoctest
 julia> isapprox(BayesBase.expectation(EA.DoubleExponential(), log, Gamma(1.0, 2.0)), -Base.MathConstants.eulergamma + log(2.0); rtol = 1e-12)
