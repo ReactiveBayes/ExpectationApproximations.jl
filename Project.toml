@@ -1,7 +1,7 @@
 name = "ExpectationApproximations"
 uuid = "9cdca625-6a81-42ba-9f59-d0fb182fc17f"
-authors = ["Bagaev Dmitry <d.v.bagaev@tue.nl> and contributors"]
 version = "1.2.0"
+authors = ["Bagaev Dmitry <d.v.bagaev@tue.nl> and contributors"]
 
 [deps]
 BayesBase = "b4ee3484-f114-42fe-b91c-797d54a0c67e"
@@ -35,7 +35,7 @@ FastGaussQuadrature = "1"
 ForwardDiff = "0.10, 1"
 JET = "0.9, 0.10, 0.11, 0.12, 0.13"
 LinearAlgebra = "1.10"
-MessagePassingRulesApproximations = "=1.0.0"
+MessagePassingRulesApproximations = "=1.0.0, 1"
 Random = "1.10"
 SpecialFunctions = "2"
 StableRNGs = "1"
